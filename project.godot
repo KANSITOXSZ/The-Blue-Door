@@ -10,7 +10,7 @@ config_version=5
 
 [application]
 
-config/name="Test"
+config/name="The Blue Door"
 run/main_scene="uid://cmwdw8kgbef6b"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://icon.svg"

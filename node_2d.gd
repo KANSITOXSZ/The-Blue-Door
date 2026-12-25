@@ -1,5 +1,49 @@
 extends Node2D
 
+# Icono Wi-Fi animado del lobby: las ondas se iluminan de arriba hacia abajo.
+# Texto del código con entrada en ola: cada carácter aparece de izquierda
+# a derecha, sube, baja y termina exactamente en su posición original.
+class WaveCodeText extends Control:
+	var etiquetas: Array[Label] = []
+	var texto_codigo := ""
+	var tamano_fuente := 27
+	var ancho_caracter := 20.0
+
+	func establecer_codigo(codigo: String, animar: bool = true):
+		texto_codigo = codigo
+		for etiqueta_existente in etiquetas:
+			if is_instance_valid(etiqueta_existente):
+				etiqueta_existente.queue_free()
+		etiquetas.clear()
+
+		var ancho_total := maxf(1.0, float(codigo.length()) * ancho_caracter)
+		custom_minimum_size = Vector2(ancho_total, 44.0)
+		size = custom_minimum_size
+
+		for i in range(codigo.length()):
+			var caracter = Label.new()
+			caracter.text = codigo.substr(i, 1)
+			caracter.position = Vector2(float(i) * ancho_caracter, 0.0)
+			caracter.size = Vector2(ancho_caracter + 3.0, 42.0)
+			caracter.add_theme_font_size_override("font_size", tamano_fuente)
+			caracter.modulate = Color(1.0, 0.84, 0.12, 1.0 if not animar else 0.0)
+			caracter.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			caracter.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			caracter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			add_child(caracter)
+			etiquetas.append(caracter)
+
+			if animar:
+				var posicion_final := Vector2(float(i) * ancho_caracter, 0.0)
+				caracter.position = posicion_final + Vector2(0.0, 13.0)
+				var anim_caracter = create_tween()
+				anim_caracter.set_parallel(true)
+				anim_caracter.tween_property(caracter, "modulate:a", 1.0, 0.16).set_delay(float(i) * 0.075)
+				anim_caracter.tween_property(caracter, "position:y", -7.0, 0.16).set_delay(float(i) * 0.075).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+				anim_caracter.set_parallel(false)
+				anim_caracter.tween_property(caracter, "position:y", 0.0, 0.20).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT).set_delay(0.02)
+
+
 var plantilla_pared = preload("res://pared.tscn")
 
 # ==========================================
@@ -26,6 +70,86 @@ var texto_nivel: Label
 var capa_interfaz: CanvasLayer
 var menu_capa: CanvasLayer      # menú principal (se borra al elegir dispositivo)
 var menu_caja: VBoxContainer    # contenido del menú (cambia entre pantallas)
+var menu_animaciones_activas = true  # efectos ligeros: solo se usan mientras el menú está abierto
+var menu_transicion_activa = false
+
+
+# Transición cinematográfica entre pantallas del menú.
+# El título y la puerta se duplican como elementos temporales para permanecer quietos
+# mientras el resto del menú desaparece. El botón pulsado crece y baja bajo el título.
+func _transicionar_menu(destino: Callable, boton: Button = null):
+	if menu_transicion_activa or not is_instance_valid(menu_capa) or not is_instance_valid(menu_caja):
+		return
+	menu_transicion_activa = true
+
+	var capa_anim = Control.new()
+	capa_anim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	capa_anim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	capa_anim.process_mode = Node.PROCESS_MODE_ALWAYS
+	menu_capa.add_child(capa_anim)
+
+	var copia_titulo: Control = null
+	var copia_puerta: Control = null
+	var copia_boton: Control = null
+	var rect_titulo := Rect2()
+	var rect_puerta := Rect2()
+
+	# Captura la identidad visual del menú principal, si está presente.
+	for hijo in menu_caja.get_children():
+		if hijo is Label and hijo.text == "THE BLUE DOOR":
+			copia_titulo = hijo.duplicate() as Control
+			rect_titulo = hijo.get_global_rect()
+		elif hijo is ColorRect and hijo.color.r < 0.1 and hijo.color.g > 0.3 and hijo.color.b > 0.7:
+			copia_puerta = hijo.duplicate() as Control
+			rect_puerta = hijo.get_global_rect()
+
+	if is_instance_valid(copia_puerta):
+		capa_anim.add_child(copia_puerta)
+		copia_puerta.position = rect_puerta.position
+		copia_puerta.size = rect_puerta.size
+	if is_instance_valid(copia_titulo):
+		capa_anim.add_child(copia_titulo)
+		copia_titulo.position = rect_titulo.position
+		copia_titulo.size = rect_titulo.size
+
+	# El botón pulsado se anima como una copia para que el cambio de pantalla
+	# pueda reconstruir el menú sin interrumpir el movimiento.
+	if is_instance_valid(boton):
+		var rect_boton = boton.get_global_rect()
+		copia_boton = boton.duplicate() as Control
+		capa_anim.add_child(copia_boton)
+		copia_boton.position = rect_boton.position
+		copia_boton.size = rect_boton.size
+		copia_boton.pivot_offset = copia_boton.size * 0.5
+		copia_boton.scale = Vector2.ONE
+
+	# Todo el contenido actual se desvanece; las copias de título y puerta quedan quietas.
+	var salida = create_tween()
+	salida.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	for hijo in menu_caja.get_children():
+		salida.parallel().tween_property(hijo, "modulate:a", 0.0, 0.48).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+	if is_instance_valid(copia_boton):
+		var centro_x = get_viewport_rect().size.x * 0.5 - copia_boton.size.x * 0.5
+		var destino_y = rect_titulo.end.y + 18.0 if rect_titulo.size.y > 0.0 else get_viewport_rect().size.y * 0.5
+		var agrandar = capa_anim.create_tween()
+		agrandar.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+		agrandar.tween_property(copia_boton, "scale", Vector2(1.13, 1.13), 0.42).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		agrandar.tween_property(copia_boton, "position", Vector2(centro_x, destino_y), 0.42).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		agrandar.tween_property(copia_boton, "scale", Vector2.ONE, 0.38).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+	await get_tree().create_timer(1.24).timeout
+	destino.call()
+
+	# La nueva pantalla aparece detrás de la composición; después se retira suavemente.
+	var entrada = capa_anim.create_tween()
+	entrada.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	entrada.tween_property(capa_anim, "modulate:a", 0.0, 0.32).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	await entrada.finished
+	if is_instance_valid(capa_anim):
+		capa_anim.queue_free()
+	menu_transicion_activa = false
+
 
 # Velocidad del personaje según el dispositivo elegido en el menú
 # (igual en PC y teléfono: más lento en los niveles 11 a 15 y 21 a 25, donde se pierde fácil)
@@ -75,13 +199,17 @@ var tutorial_dash_completo = false  # true cuando ya esquivaste las 5 balas del 
 var boton_z: TouchScreenButton  # botón "Z" arriba a la izquierda (abre la consola en teléfono, solo para el dueño)
 var nombre_bloqueado = false    # true cuando confirmas el nombre con el check (ya no se puede cambiar)
 var boton_check: Button
+var boton_login: Button
+var boton_registro: Button
+var boton_cerrar: Button
+var cerrando_sesion = false
 
 # Consola de comandos (tecla Z) y modo debug
 var logro_door = false          # logro "Door": hacer click en la puerta del menú principal
 
 # Partida guardada y menú de pausa
 const ARCHIVO_PARTIDA = "user://partida.cfg"
-var dispositivo_actual = "pc"   # opción elegida en el menú (pc / telefono)
+var dispositivo_actual = "pc"   # opción elegida en el menú (pc / laptop / telefono). Laptop = PC con aimbot en PVP
 var partida_en_curso = false    # true mientras se juega (para guardar al salir o cerrar el juego)
 var pausa_capa: CanvasLayer
 var boton_pausa: Button         # botón de pausa "||" (solo en la opción de teléfono)
@@ -104,6 +232,8 @@ var texto_tutorial: Label        # mini tutorial del nivel 26
 const PIEDRAS_PARA_LOGRO = 20
 const PIEDRAS_PARA_MINERO = 100   # logro "Minero": desbloquea el accesorio Minero (el pico)
 var piedras_rotas = 0            # total acumulado entre niveles y partidas (se guarda en el dispositivo)
+var logro_pistolas = false       # acabar la Alpha matando a todos los slimes sin recibir daño: desbloquea el accesorio Pistolas dobles
+var run_limpia = true            # true mientras no hayas recibido daño ni dejado un slime vivo en esta partida
 var logro_minero = false         # logro "Minero": romper 100 bloques en total (desbloquea el mod Minero)
 var logro_sticky = false         # logro "Sticky situation": 50 slimes seguidos sin fallar
 var racha_slime = 0               # slimes seguidos sin fallar (suma entre niveles; un fallo o un daño la reinicia)
@@ -113,6 +243,10 @@ var logro_piedras = false        # logro "Rompe piedras": romper 20 bloques
 var golpes_para_romper = 3
 var puertas_nivel: Array = []    # columnas de los muros del nivel de slime actual
 var slimes_usados_col = {}       # columnas de los slimes que ya se gastaron
+var picados_nivel = 0              # bloques que ya rompiste con el pico en este nivel (niveles normales)
+const PICOS_POR_NIVEL = 3         # con el pico, en niveles normales solo puedes romper 3 bloques
+var slimes_usados_id = {}        # niveles 41 a 45: ids de los slimes ya gastados
+var spawn_libre = Vector2.ZERO   # si no es cero, donde aparece el jugador (niveles 41 a 45)
 var pared_golpeada: Node = null
 var golpes_pared = 0
 var golpe_listo = true           # true cuando ya retrocediste y puedes dar otro golpe
@@ -121,6 +255,18 @@ var dir_golpe = Vector2.ZERO
 var tiempo_golpe = 0.0
 
 # Pistola, dash y jefe (niveles 36 a 40)
+var logro_mochila = false         # puerta roja: desbloquea el accesorio Mochila
+var partidas_para_roja = randi_range(1, 10)  # la puerta roja sale cada 1 a 10 partidas
+var puerta_roja_activa = false
+var puerta_roja_entrando = false
+var mochila_linterna = false      # ya llevas la linterna en la mochila (desde el primer nivel con linterna)
+var mochila_capa: CanvasLayer
+var sandwiches = 0               # sándwiches guardados en la mochila (invencibilidad 4 s y +1 corazón)
+var texto_sandwich: Label
+var boton_sandwich: TouchScreenButton
+var kkk_desbloqueado = false     # mod The TRIPLE K (puerta dorada del nivel 1)
+var puerta_k_activa = false      # esta partida tiene la puerta dorada en el nivel 1
+var puerta_k_entrando = false
 var logro_slimekiller = false    # logro "Slime killer": matar al slime gigante del nivel 40
 var tiene_arma = false
 var tiene_dash = false
@@ -151,6 +297,8 @@ var tutorial_dash_activo = false
 var tutorial_dash_total = 5          # balas que hay que esquivar con dash
 var tutorial_dash_intervalo = 3.0    # segundos entre cada bala del tutorial
 var consola_aviso: Label
+var consola_pausa_previa = false
+var consola_en_mp = false
 var debug_activo = false        # true: atraviesas paredes y los rojos no hacen daño
 var texto_debug: Label
 
@@ -189,6 +337,11 @@ var lista_mods = [
 		"fondo": Color(0.02, 0.05, 0.2), "texto": Color(0.5, 0.7, 1),
 	},
 	{
+		"id": "kkk", "letras": "KKK", "nombre": "The TRIPLE K",
+		"desc": "Normal blocks are black with a white K, bad blocks are the opposite",
+		"fondo": Color(0, 0, 0), "texto": Color(1, 1, 1),
+	},
+	{
 		"id": "ils", "letras": "ILS", "nombre": "I LOVE SLIME",
 		"desc": "White blocks use the green slime model, red blocks and shots use red slime models",
 		"fondo": Color(0.25, 0.85, 0.3), "texto": Color(0.05, 0.2, 0.05),
@@ -203,6 +356,16 @@ var lista_accesorios = [
 		"id": "minero", "letras": "MIN", "nombre": "Miner",
 		"desc": "A pickaxe appears next to your character",
 		"fondo": Color(0.45, 0.3, 0.15), "texto": Color(0.95, 0.88, 0.7),
+	},
+	{
+		"id": "pistolas", "letras": "2x", "nombre": "Dual pistols",
+		"desc": "Two pistols",
+		"fondo": Color(0.1, 0.1, 0.12), "texto": Color(0.9, 0.9, 0.9),
+	},
+	{
+		"id": "mochila", "letras": "BAG", "nombre": "Backpack",
+		"desc": "Keeps your items",
+		"fondo": Color(0.55, 0.3, 0.12), "texto": Color(1, 0.9, 0.8),
 	},
 ]
 
@@ -220,7 +383,9 @@ var ultimo_camino: Array = []
 # La primera vez usa el idioma del sistema (español o ruso si el dispositivo está en ese idioma; si no, inglés).
 # Dueño del juego: escribir CLAVE_DUENO como nombre de usuario lo cambia a NOMBRE_DUENO,
 # y solo ese nombre tiene consola. Entrar 10 veces seguidas a Mods desbloquea el cambio de nombre.
-const CLAVE_DUENO = "jrrz3"
+const CLAVE_DUENO = "zzxdd"
+# Contraseña del dueño: solo se guarda su huella (SHA-256), nunca la contraseña en sí
+const HUELLA_DUENO = "e8f4b035bcdb19ec3ca3bd9f907018299eee2d08d8f22e291763e45618e390de"
 const NOMBRE_DUENO = "KANSITOXSZ"
 const ENTRADAS_PARA_CAMBIAR_NOMBRE = 10
 var entradas_mods_seguidas = 0
@@ -268,6 +433,12 @@ const TEXTOS = {
 		"mod_ilb_d": "White blocks turn very dark blue, red blocks turn dark sky blue and slimes turn violet",
 		"mod_ils_n": "I LOVE SLIME",
 		"mod_ils_d": "White blocks use the green slime model, red blocks and shots use red slime models",
+		"mod_kkk_n": "The TRIPLE K",
+		"mod_kkk_d": "White blocks turn black with a white K, red blocks turn white with a black K and slimes turn black",
+		"kkk_msg": "GOLDEN DOOR! You unlocked the mod The TRIPLE K",
+		"secrets_title": "SECRETS",
+		"ach_kkk_n": "The TRIPLE K",
+		"ach_kkk_d": "Find the door of The TRIPLE K",
 		"ach_end_n": "End?",
 		"ach_end_d": "Finish the Alpha",
 		"ach_gold_n": "Gold",
@@ -282,6 +453,7 @@ const TEXTOS = {
 		"ach_door_d": "Click the door in the menu",
 		"ach_slime_n": "Slime killer",
 		"ach_slime_d": "Kill the big slime in level 40",
+		"pico_quedan": "Pickaxe: %d blocks left in this level",
 		"ach_piedras_n": "Rock breaker",
 		"ach_piedras_d": "Break 20 blocks (adds up across levels)",
 		"ach_piedras_msg": "ACHIEVEMENT: Rock breaker",
@@ -312,8 +484,67 @@ const TEXTOS = {
 		"pvp_draw": "DRAW",
 		"mp_need_n": "%d players are needed",
 		"mp_fixed": "%d players",
+		"bot_solo_sala": "Bots can only be added from a multiplayer room",
+		"bot_no_ahora": "Bots can only be added or removed in the room, before starting",
+		"bot_sala_llena": "The room is full",
+		"bot_agregado": "%d bots added",
+		"nube_ocupada": "That name is already saved in the cloud by another device: saving only on this device",
+		"pvp_down": "DOWN! %d  (a teammate can revive you)",
+		"pvp_revive_hint": "Hold F to revive",
+		"pvp_reviving": "REVIVING...",
+		"nube_conectando": "Connecting to your account...",
+		"nube_t_crear": "CREATE A PASSWORD",
+		"nube_sin_conexion": "No connection: try again in a moment",
+		"no_session": "No session",
+		"btn_login": "LOG IN",
+		"btn_register": "REGISTER",
+		"btn_logout": "LOG OUT",
+		"nube_t_login": "LOG IN",
+		"nube_s_login": "Enter your username and password to load your data.",
+		"nube_t_registro": "REGISTER",
+		"nube_s_registro": "Create a username and a password (write it twice). Each password opens its own data.",
+		"nube_sin_usuario": "Write a username",
+		"nube_mala_login": "Wrong username or password",
+		"nube_existe": "That username already uses that password: log in or pick another password",
+		"nube_reservado": "That username is reserved",
+		"nube_t_nueva": "NEW ACCOUNT",
+		"nube_s_nueva": "No account has that password. A new one will be created for this username: repeat the password to confirm.",
+		"nube_s_crear": "It lets you recover your data if you reinstall the game. Write it down: it cannot be reset.",
+		"nube_t_entrar": "ENTER YOUR PASSWORD",
+		"nube_s_entrar": "Each password opens its own data. If this password is new for this username, you can create the account next.",
+		"nube_pw": "Password",
+		"nube_pw2": "Repeat the password",
+		"nube_corta": "The password needs at least 4 characters",
+		"nube_no_coincide": "The passwords do not match",
+		"nube_mala": "Wrong password",
+		"nube_demasiados": "Too many attempts. Try again in a few minutes",
+		"nube_listo": "Account connected: your data is saved in the cloud",
+		"nube_cancelar": "CANCEL",
+		"nube_aceptar": "OK",
+		"mod_pistolas_n": "Dual pistols",
+		"mod_pistolas_d": "Two pistols at once: every shot fires two bullets",
+		"mod_pistolas_lock": "Beat the Alpha killing every slime without taking damage",
+		"mod_mochila_n": "Backpack",
+		"mod_mochila_d": "Press E to open it and see your items. You keep the lantern for good from the first lantern level, and every 20 levels you get a sandwich: 4 seconds of invincibility and +1 heart",
+		"mod_mochila_lock": "Find the red door",
+		"ach_mochila_n": "Backpack",
+		"ach_mochila_d": "Find the red door",
+		"mochila_found": "YOU FOUND THE BACKPACK!",
+		"mochila_found_d": "New accessory unlocked: Backpack",
+		"sandwich_got": "You got a sandwich! (E opens the backpack)",
+		"sandwich_hud": "Sandwich x%d  (Q)",
+		"sandwich_used": "Yum! 4 s of invincibility and +1 heart",
+		"mochila_title": "BACKPACK",
+		"mochila_vacia": "Empty",
+		"mochila_linterna_n": "Lantern",
+		"mochila_linterna_d": "You always have it in dark levels",
+		"sandwich_n": "Sandwich",
+		"sandwich_d": "4 seconds of invincibility and +1 heart",
+		"sandwich_comer": "EAT",
+		"mochila_cerrar": "CLOSE",
+		"pistolas_ganadas": "NEW ACCESSORY: Dual pistols",
 		"mod_minero_n": "Miner",
-		"mod_minero_d": "A pickaxe next to your character: breaks blocks with 1 fewer hit, no slime needed",
+		"mod_minero_d": "A pickaxe next to your character: breaks blocks with 1 fewer hit. Normal levels: 3 blocks per level. Slime levels: unlimited",
 		"mod_minero_lock": "Earn the Miner achievement to unlock this mod",
 		"ach_minero_n": "Miner",
 		"ach_minero_d": "Break 100 blocks in total",
@@ -352,6 +583,7 @@ const TEXTOS = {
 		"mp_back_lobby": "BACK TO ROOM",
 		"mp_leave": "LEAVE",
 		"mp_pause_note": "The race keeps running",
+		"pvp_pause_note": "The match keeps running: you are frozen and others can still hit you",
 		"all_ach": "ALL ACHIEVEMENTS UNLOCKED",
 		"which_device": "What are you playing on?",
 		"phone": "PHONE",
@@ -427,6 +659,12 @@ const TEXTOS = {
 		"mod_ilb_d": "Los bloques blancos se vuelven azul muy oscuro, los rojos celeste oscuro y los slimes violeta",
 		"mod_ils_n": "ME ENCANTA EL SLIME",
 		"mod_ils_d": "Los bloques blancos usan el modelo de slime verde; los bloques rojos y los disparos usan modelos de slime rojo",
+		"mod_kkk_n": "The TRIPLE K",
+		"mod_kkk_d": "Los bloques blancos se vuelven negros con una K blanca, los rojos blancos con una K negra y los slimes negros",
+		"kkk_msg": "¡PUERTA DORADA! Desbloqueaste el mod The TRIPLE K",
+		"secrets_title": "SECRETOS",
+		"ach_kkk_n": "The TRIPLE K",
+		"ach_kkk_d": "Encuentra la puerta de la The TRIPLE K",
 		"ach_end_n": "¿Fin?",
 		"ach_end_d": "Termina la Alpha",
 		"ach_gold_n": "Oro",
@@ -441,6 +679,7 @@ const TEXTOS = {
 		"ach_door_d": "Haz clic en la puerta del menú",
 		"ach_slime_n": "Asesino de slimes",
 		"ach_slime_d": "Mata al slime gigante en el nivel 40",
+		"pico_quedan": "Pico: quedan %d bloques en este nivel",
 		"ach_piedras_n": "Rompe piedras",
 		"ach_piedras_d": "Rompe 20 bloques (se suma entre niveles)",
 		"ach_piedras_msg": "LOGRO: Rompe piedras",
@@ -471,8 +710,67 @@ const TEXTOS = {
 		"pvp_draw": "EMPATE",
 		"mp_need_n": "Hacen falta %d jugadores",
 		"mp_fixed": "%d jugadores",
+		"bot_solo_sala": "Solo puedes meter bots desde una sala multijugador",
+		"bot_no_ahora": "Los bots solo se agregan o quitan en la sala, antes de empezar",
+		"bot_sala_llena": "La sala está llena",
+		"bot_agregado": "%d bots agregados",
+		"nube_ocupada": "Ese nombre ya está guardado en la nube por otro dispositivo: se guardará solo en este dispositivo",
+		"pvp_down": "¡DERRIBADO! %d  (un compañero puede reanimarte)",
+		"pvp_revive_hint": "Mantén F para reanimar",
+		"pvp_reviving": "REANIMANDO...",
+		"nube_conectando": "Conectando con tu cuenta...",
+		"nube_t_crear": "CREA UNA CONTRASEÑA",
+		"nube_sin_conexion": "Sin conexión: prueba de nuevo en un momento",
+		"no_session": "Sin sesión",
+		"btn_login": "INICIAR SESIÓN",
+		"btn_register": "REGISTRARSE",
+		"btn_logout": "CERRAR SESIÓN",
+		"nube_t_login": "INICIAR SESIÓN",
+		"nube_s_login": "Escribe tu usuario y tu contraseña para cargar tus datos.",
+		"nube_t_registro": "REGISTRARSE",
+		"nube_s_registro": "Crea un usuario y una contraseña (escríbela dos veces). Cada contraseña abre sus propios datos.",
+		"nube_sin_usuario": "Escribe un usuario",
+		"nube_mala_login": "Usuario o contraseña incorrectos",
+		"nube_existe": "Ese usuario ya usa esa contraseña: inicia sesión o elige otra contraseña",
+		"nube_reservado": "Ese usuario está reservado",
+		"nube_t_nueva": "CUENTA NUEVA",
+		"nube_s_nueva": "No hay ninguna cuenta con esa contraseña. Se creará una nueva para este usuario: repítela para confirmar.",
+		"nube_s_crear": "Sirve para recuperar tus datos si reinstalas el juego. Anótala: no se puede restablecer.",
+		"nube_t_entrar": "INGRESA TU CONTRASEÑA",
+		"nube_s_entrar": "Cada contraseña abre sus propios datos. Si es nueva para este usuario, después podrás crear la cuenta.",
+		"nube_pw": "Contraseña",
+		"nube_pw2": "Repite la contraseña",
+		"nube_corta": "La contraseña necesita al menos 4 caracteres",
+		"nube_no_coincide": "Las contraseñas no coinciden",
+		"nube_mala": "Contraseña incorrecta",
+		"nube_demasiados": "Demasiados intentos. Prueba otra vez en unos minutos",
+		"nube_listo": "Cuenta conectada: tus datos se guardan en la nube",
+		"nube_cancelar": "CANCELAR",
+		"nube_aceptar": "ACEPTAR",
+		"mod_pistolas_n": "Pistolas dobles",
+		"mod_pistolas_d": "Dos pistolas a la vez: cada disparo lanza dos balas",
+		"mod_pistolas_lock": "Pásate la Alpha matando a todos los slimes sin recibir daño",
+		"mod_mochila_n": "Mochila",
+		"mod_mochila_d": "Pulsa E para abrirla y ver tus objetos. Guardas la linterna para siempre desde el primer nivel con linterna, y cada 20 niveles ganas un sándwich: 4 segundos de invencibilidad y +1 corazón",
+		"mod_mochila_lock": "Encuentra la puerta roja",
+		"ach_mochila_n": "Mochila",
+		"ach_mochila_d": "Encuentra la puerta roja",
+		"mochila_found": "¡ENCONTRASTE LA MOCHILA!",
+		"mochila_found_d": "Nuevo accesorio desbloqueado: Mochila",
+		"sandwich_got": "¡Ganaste un sándwich! (E abre la mochila)",
+		"sandwich_hud": "Sándwich x%d  (Q)",
+		"sandwich_used": "¡Rico! 4 s de invencibilidad y +1 corazón",
+		"mochila_title": "MOCHILA",
+		"mochila_vacia": "Vacía",
+		"mochila_linterna_n": "Linterna",
+		"mochila_linterna_d": "La tienes siempre en los niveles oscuros",
+		"sandwich_n": "Sándwich",
+		"sandwich_d": "4 segundos de invencibilidad y +1 corazón",
+		"sandwich_comer": "COMER",
+		"mochila_cerrar": "CERRAR",
+		"pistolas_ganadas": "NUEVO ACCESORIO: Pistolas dobles",
 		"mod_minero_n": "Minero",
-		"mod_minero_d": "Un pico al lado de tu personaje: rompes bloques con 1 golpe menos y sin gastar el slime",
+		"mod_minero_d": "Un pico al lado de tu personaje: rompes bloques con 1 golpe menos. Niveles normales: 3 bloques por nivel. Niveles con slimes: infinitos",
 		"mod_minero_lock": "Consigue el logro Minero para desbloquear este mod",
 		"ach_minero_n": "Minero",
 		"ach_minero_d": "Rompe 100 bloques en total",
@@ -511,6 +809,7 @@ const TEXTOS = {
 		"mp_back_lobby": "VOLVER A LA SALA",
 		"mp_leave": "SALIR",
 		"mp_pause_note": "La carrera sigue corriendo",
+		"pvp_pause_note": "La partida sigue: tú quedas quieto y los demás todavía te pueden disparar",
 		"all_ach": "TODOS LOS LOGROS DESBLOQUEADOS",
 		"which_device": "¿En qué juegas?",
 		"phone": "TELÉFONO",
@@ -586,6 +885,12 @@ const TEXTOS = {
 		"mod_ilb_d": "Белые блоки становятся очень тёмно-синими, красные — тёмно-голубыми, а слаймы — фиолетовыми",
 		"mod_ils_n": "ЛЮБЛЮ СЛАЙМОВ",
 		"mod_ils_d": "Белые блоки используют модель зелёного слайма, красные блоки и выстрелы — модели красного слайма",
+		"mod_kkk_n": "The TRIPLE K",
+		"mod_kkk_d": "Белые блоки становятся чёрными с белой K, красные — белыми с чёрной K, а слаймы — чёрными",
+		"kkk_msg": "ЗОЛОТАЯ ДВЕРЬ! Вы открыли мод The TRIPLE K",
+		"secrets_title": "СЕКРЕТЫ",
+		"ach_kkk_n": "The TRIPLE K",
+		"ach_kkk_d": "Найдите дверь The TRIPLE K",
 		"ach_end_n": "Конец?",
 		"ach_end_d": "Пройди Альфу",
 		"ach_gold_n": "Золото",
@@ -600,6 +905,7 @@ const TEXTOS = {
 		"ach_door_d": "Нажми на дверь в меню",
 		"ach_slime_n": "Убийца слаймов",
 		"ach_slime_d": "Убей большого слайма на уровне 40",
+		"pico_quedan": "Кирка: осталось блоков на уровне: %d",
 		"ach_piedras_n": "Крушитель камней",
 		"ach_piedras_d": "Разрушь 20 блоков (суммируется по уровням)",
 		"ach_piedras_msg": "ДОСТИЖЕНИЕ: Крушитель камней",
@@ -630,8 +936,67 @@ const TEXTOS = {
 		"pvp_draw": "НИЧЬЯ",
 		"mp_need_n": "Нужно игроков: %d",
 		"mp_fixed": "Игроков: %d",
+		"bot_solo_sala": "Ботов можно добавлять только в комнате мультиплеера",
+		"bot_no_ahora": "Ботов можно добавлять или убирать только в комнате до начала игры",
+		"bot_sala_llena": "Комната заполнена",
+		"bot_agregado": "Ботов добавлено: %d",
+		"nube_ocupada": "Это имя уже сохранено в облаке другим устройством: сохранение только на этом устройстве",
+		"pvp_down": "СБИТ! %d  (напарник может поднять вас)",
+		"pvp_revive_hint": "Удерживайте F, чтобы поднять",
+		"pvp_reviving": "ПОДНИМАЕМ...",
+		"nube_conectando": "Подключение к аккаунту...",
+		"nube_t_crear": "СОЗДАЙТЕ ПАРОЛЬ",
+		"nube_sin_conexion": "Нет соединения: попробуйте ещё раз",
+		"no_session": "Нет сессии",
+		"btn_login": "ВОЙТИ",
+		"btn_register": "РЕГИСТРАЦИЯ",
+		"btn_logout": "ВЫЙТИ",
+		"nube_t_login": "ВХОД",
+		"nube_s_login": "Введите имя и пароль, чтобы загрузить данные.",
+		"nube_t_registro": "РЕГИСТРАЦИЯ",
+		"nube_s_registro": "Создайте имя и пароль (введите его дважды). Каждый пароль открывает свои данные.",
+		"nube_sin_usuario": "Введите имя",
+		"nube_mala_login": "Неверное имя или пароль",
+		"nube_existe": "У этого имени уже есть такой пароль: войдите или выберите другой",
+		"nube_reservado": "Это имя зарезервировано",
+		"nube_t_nueva": "НОВЫЙ АККАУНТ",
+		"nube_s_nueva": "Аккаунта с таким паролем нет. Будет создан новый: повторите пароль для подтверждения.",
+		"nube_s_crear": "Он нужен, чтобы вернуть данные после переустановки. Запишите его: сбросить нельзя.",
+		"nube_t_entrar": "ВВЕДИТЕ ПАРОЛЬ",
+		"nube_s_entrar": "Каждый пароль открывает свои данные. Если пароль новый, можно будет создать аккаунт.",
+		"nube_pw": "Пароль",
+		"nube_pw2": "Повторите пароль",
+		"nube_corta": "Пароль должен быть не короче 4 символов",
+		"nube_no_coincide": "Пароли не совпадают",
+		"nube_mala": "Неверный пароль",
+		"nube_demasiados": "Слишком много попыток. Попробуйте через несколько минут",
+		"nube_listo": "Аккаунт подключён: данные сохраняются в облаке",
+		"nube_cancelar": "ОТМЕНА",
+		"nube_aceptar": "ОК",
+		"mod_pistolas_n": "Двойные пистолеты",
+		"mod_pistolas_d": "Два пистолета сразу: каждый выстрел — две пули",
+		"mod_pistolas_lock": "Пройди альфу, убив всех слаймов и не получив урона",
+		"mod_mochila_n": "Рюкзак",
+		"mod_mochila_d": "Нажмите E, чтобы открыть и увидеть предметы. Фонарь остаётся у вас навсегда с первого уровня с фонарём, а каждые 20 уровней вы получаете бутерброд: 4 секунды неуязвимости и +1 сердце",
+		"mod_mochila_lock": "Найди красную дверь",
+		"ach_mochila_n": "Рюкзак",
+		"ach_mochila_d": "Найди красную дверь",
+		"mochila_found": "ВЫ НАШЛИ РЮКЗАК!",
+		"mochila_found_d": "Новый аксессуар: Рюкзак",
+		"sandwich_got": "Вы получили бутерброд! (E — открыть рюкзак)",
+		"sandwich_hud": "Бутерброд x%d  (Q)",
+		"sandwich_used": "Вкусно! 4 с неуязвимости и +1 сердце",
+		"mochila_title": "РЮКЗАК",
+		"mochila_vacia": "Пусто",
+		"mochila_linterna_n": "Фонарь",
+		"mochila_linterna_d": "Всегда с вами на тёмных уровнях",
+		"sandwich_n": "Бутерброд",
+		"sandwich_d": "4 секунды неуязвимости и +1 сердце",
+		"sandwich_comer": "СЪЕСТЬ",
+		"mochila_cerrar": "ЗАКРЫТЬ",
+		"pistolas_ganadas": "НОВЫЙ АКСЕССУАР: Двойные пистолеты",
 		"mod_minero_n": "Шахтёр",
-		"mod_minero_d": "Кирка рядом с персонажем: блоки ломаются на 1 удар быстрее, слайм не нужен",
+		"mod_minero_d": "Кирка рядом с персонажем: блоки ломаются на 1 удар быстрее. Обычные уровни: 3 блока за уровень. Уровни со слаймами: без лимита",
 		"mod_minero_lock": "Получи достижение «Шахтёр», чтобы открыть этот мод",
 		"ach_minero_n": "Шахтёр",
 		"ach_minero_d": "Разрушь 100 блоков суммарно",
@@ -670,6 +1035,7 @@ const TEXTOS = {
 		"mp_back_lobby": "НАЗАД В КОМНАТУ",
 		"mp_leave": "ВЫЙТИ",
 		"mp_pause_note": "Гонка продолжается",
+		"pvp_pause_note": "Матч продолжается: ты стоишь на месте, и по тебе могут стрелять",
 		"all_ach": "ВСЕ ДОСТИЖЕНИЯ ПОЛУЧЕНЫ",
 		"which_device": "На чём играешь?",
 		"phone": "ТЕЛЕФОН",
@@ -786,8 +1152,6 @@ func _elegir_idioma(codigo: String):
 	idioma = codigo
 	guardar_logros()
 	panel_idioma.visible = false
-	campo_nombre.placeholder_text = t("username")
-	boton_check.tooltip_text = t("confirm_name")
 	boton_idioma.tooltip_text = t("language")
 	mostrar_pantalla_principal()  # se vuelve a dibujar el menú con el nuevo idioma
 
@@ -828,6 +1192,13 @@ func _ready():
 	texto_invencible.modulate = Color(1, 0.9, 0.2)
 	texto_invencible.visible = false
 	capa_interfaz.add_child(texto_invencible)
+
+	texto_sandwich = Label.new()
+	texto_sandwich.position = Vector2(25, 70)
+	texto_sandwich.scale = Vector2(1.5, 1.5)
+	texto_sandwich.modulate = Color(1, 0.8, 0.4)
+	texto_sandwich.visible = false
+	capa_interfaz.add_child(texto_sandwich)
 
 	# Cartel de advertencia (nivel 10) y mensajes cortos
 	texto_warning = Label.new()
@@ -871,7 +1242,7 @@ func _ready():
 
 	# Barra de vida del slime gigante (nivel 40)
 	jefe_barra_fondo = ColorRect.new()
-	jefe_barra_fondo.color = Color(0, 0, 0, 0.8)
+	jefe_barra_fondo.color = Color(1, 1, 1, 1)
 	jefe_barra_fondo.position = Vector2(326, 70)
 	jefe_barra_fondo.size = Vector2(500, 24)
 	jefe_barra_fondo.visible = false
@@ -1002,10 +1373,20 @@ func crear_menu_principal():
 	campo_nombre.position = Vector2(20, 20)
 	campo_nombre.custom_minimum_size = Vector2(240, 50)
 	campo_nombre.add_theme_font_size_override("font_size", 26)
-	campo_nombre.text_changed.connect(_on_nombre_cambiado)
-	campo_nombre.text_submitted.connect(func(_t): campo_nombre.release_focus())
-	campo_nombre.editable = not nombre_bloqueado  # con el check puesto ya no se puede cambiar
+	campo_nombre.editable = false  # el nombre solo cambia iniciando sesión o registrándose
+	campo_nombre.focus_mode = Control.FOCUS_NONE
 	menu_capa.add_child(campo_nombre)
+
+	# Iniciar sesión / Registrarse (sin sesión) o Cerrar sesión (con sesión), a la derecha del nombre
+	boton_login = crear_boton_en(menu_capa, t("btn_login"), 200, 50, 20)
+	boton_login.position = Vector2(270, 20)
+	boton_login.pressed.connect(_on_login_pulsado)
+	boton_registro = crear_boton_en(menu_capa, t("btn_register"), 170, 50, 20)
+	boton_registro.position = Vector2(480, 20)
+	boton_registro.pressed.connect(_on_registro_pulsado)
+	boton_cerrar = crear_boton_en(menu_capa, t("btn_logout"), 210, 50, 20)
+	boton_cerrar.position = Vector2(270, 20)
+	boton_cerrar.pressed.connect(_on_cerrar_sesion_pulsado)
 
 	# Check verde: aparece cuando hay un nombre escrito. Al pulsarlo el nombre queda fijo.
 	boton_check = Button.new()
@@ -1017,57 +1398,92 @@ func crear_menu_principal():
 	marca.width = 6
 	marca.default_color = Color(0.2, 0.9, 0.3)
 	boton_check.add_child(marca)
-	boton_check.pressed.connect(_on_check_pulsado)
 	menu_capa.add_child(boton_check)
 
 	crear_selector_idioma()
 	mostrar_pantalla_principal()
+	if Engine.has_meta("kkk_secreto"):
+		Engine.remove_meta("kkk_secreto")
+		mostrar_pantalla_kkk()
+	elif Engine.has_meta("mochila_secreto"):
+		Engine.remove_meta("mochila_secreto")
+		mostrar_pantalla_mochila()
 
 
-func _on_nombre_cambiado(nuevo: String):
-	nombre_usuario = nuevo.strip_edges().left(10)
-	# Código secreto del dueño: al escribirlo se convierte solo en su nombre (y activa la consola)
-	if nombre_usuario.to_lower() == CLAVE_DUENO:
-		nombre_usuario = NOMBRE_DUENO
-		campo_nombre.text = NOMBRE_DUENO
-		campo_nombre.caret_column = NOMBRE_DUENO.length()
-	guardar_logros()
-	actualizar_check()
-	actualizar_boton_z()
-
-
-# El check solo se ve si hay un nombre escrito y todavía no se confirmó
+# Muestra el nombre y los botones de sesión según haya sesión iniciada o no
 func actualizar_check():
-	boton_check.visible = campo_nombre.visible and nombre_usuario != "" and not nombre_bloqueado
+	boton_check.visible = false
+	var en_menu = campo_nombre.visible
+	var sesion = nombre_usuario != "" and nombre_bloqueado
+	campo_nombre.text = nombre_usuario if sesion else ""
+	campo_nombre.placeholder_text = t("no_session")
+	boton_login.text = t("btn_login")
+	boton_registro.text = t("btn_register")
+	boton_cerrar.text = t("btn_logout")
+	boton_login.visible = en_menu and not sesion
+	boton_registro.visible = en_menu and not sesion
+	boton_cerrar.visible = en_menu and sesion
 
 
-func _on_check_pulsado():
-	if nombre_usuario == "":
-		return
-	nombre_bloqueado = true
-	campo_nombre.text = nombre_usuario
-	campo_nombre.editable = false
-	campo_nombre.release_focus()
-	guardar_logros()
-	actualizar_check()
-	actualizar_boton_z()
+# Pantalla secreta al entrar por la puerta dorada: fondo de K en triángulos y solo el botón ACEPTAR
+var fondo_k: Node2D
+func mostrar_pantalla_kkk():
+	limpiar_menu()
+	if is_instance_valid(fondo_k):
+		fondo_k.queue_free()
+	fondo_k = Node2D.new()
+	menu_capa.add_child(fondo_k)
+	menu_capa.move_child(fondo_k, 1)  # justo encima del fondo negro, debajo de los botones
+	for cy in range(5):
+		for cx in range(6):
+			var ox = cx * 192 + 96
+			var oy = cy * 128 + 12
+			for off in [Vector2(0, 0), Vector2(-28, 48), Vector2(28, 48)]:  # 1 K arriba y 2 abajo
+				var l = Label.new()
+				l.text = "K"
+				l.add_theme_font_size_override("font_size", 44)
+				l.modulate = Color(1, 1, 1, 0.3)
+				l.position = Vector2(ox + off.x - 16, oy + off.y)
+				fondo_k.add_child(l)
+	var aceptar = crear_boton_en(menu_caja, t("nube_aceptar"), 280, 70, 36)
+	aceptar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	aceptar.pressed.connect(_on_aceptar_kkk)
+	aceptar.grab_focus.call_deferred()
+
+
+func mostrar_pantalla_mochila():
+	limpiar_menu()
+	crear_etiqueta_menu(t("mochila_found"), 52, Color(1, 0.3, 0.3))
+	crear_etiqueta_menu(t("mochila_found_d"), 26, Color(0.7, 0.7, 0.7))
+	var aceptar = crear_boton_en(menu_caja, t("nube_aceptar"), 280, 70, 36)
+	aceptar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	aceptar.pressed.connect(mostrar_pantalla_principal)
+	aceptar.grab_focus.call_deferred()
+
+
+func _on_aceptar_kkk():
+	if is_instance_valid(fondo_k):
+		fondo_k.queue_free()
+	fondo_k = null
+	mostrar_pantalla_principal()
 
 
 # Pantalla principal: título y una fila con LOGROS (izquierda), JUGAR (centro) y MODS (derecha)
 func mostrar_pantalla_principal():
 	limpiar_menu()
+	menu_caja.add_theme_constant_override("separation", 8)
 
-	# Puerta azul decorativa
 	var puerta_deco = ColorRect.new()
 	puerta_deco.color = Color(0, 0.6, 1)
-	puerta_deco.custom_minimum_size = Vector2(60, 100)
+	puerta_deco.custom_minimum_size = Vector2(42, 70)
 	puerta_deco.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	puerta_deco.mouse_filter = Control.MOUSE_FILTER_STOP
 	puerta_deco.gui_input.connect(_on_puerta_menu_click)  # logro "Door"
 	menu_caja.add_child(puerta_deco)
+	animar_puerta_menu(puerta_deco)
 
 	crear_etiqueta_menu("THE BLUE DOOR", 72, Color(0, 0.6, 1))
-	crear_etiqueta_menu("ALPHA 4.0.0", 24, Color(0.6, 0.6, 0.6))
+	crear_etiqueta_menu("BETA 4.1.5", 24, Color(0.6, 0.6, 0.6))
 
 	var fila = HBoxContainer.new()
 	fila.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1076,35 +1492,60 @@ func mostrar_pantalla_principal():
 
 	var boton_logros = crear_boton_en(fila, t("achievements"), 220, 70, 30)
 	boton_logros.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	boton_logros.pressed.connect(_on_logros_pulsado)
+	boton_logros.pressed.connect(_transicionar_menu.bind(_on_logros_pulsado, boton_logros))
 
 	var boton_jugar = crear_boton_en(fila, t("play"), 280, 80, 40)
 	boton_jugar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	boton_jugar.pressed.connect(_on_jugar_pulsado)
+	boton_jugar.pressed.connect(_transicionar_menu.bind(_on_jugar_pulsado, boton_jugar))
 
-	# A la derecha: ACCESORIOS encima de MODS
-	var col_derecha = VBoxContainer.new()
-	col_derecha.add_theme_constant_override("separation", 8)
-	fila.add_child(col_derecha)
-	var boton_acc = crear_boton_en(col_derecha, t("accessories"), 220, 52, 24)
-	boton_acc.pressed.connect(_on_accesorios_pulsado)
-	var boton_mods = crear_boton_en(col_derecha, t("mods"), 220, 60, 30)
-	boton_mods.pressed.connect(_on_mods_desde_menu)
+	var col = VBoxContainer.new()
+	col.add_theme_constant_override("separation", 6)
+	fila.add_child(col)
+	var boton_accesorios = crear_boton_en(col, t("accessories"), 220, 46, 24)
+	boton_accesorios.pressed.connect(_transicionar_menu.bind(_on_accesorios_pulsado, boton_accesorios))
+	var boton_mods = crear_boton_en(col, t("mods"), 220, 52, 30)
+	boton_mods.pressed.connect(_transicionar_menu.bind(_on_mods_desde_menu, boton_mods))
+	var titulo_prox = PROXIMAS.get(idioma, PROXIMAS["en"])["titulo"]
+	var boton_proximas = crear_boton_en(col, titulo_prox, 220, 40, 18)
+	boton_proximas.pressed.connect(_transicionar_menu.bind(_on_proximas_pulsado, boton_proximas))
 
-	# MULTIJUGADOR: debajo de JUGAR (todavía no tiene nada)
-	var boton_multi = crear_boton_en(menu_caja, t("multiplayer"), 280, 60, 28)
+	var boton_multi = crear_boton_en(menu_caja, t("multiplayer"), 280, 56, 28)
 	boton_multi.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	boton_multi.pressed.connect(_on_multijugador_pulsado)
+	boton_multi.pressed.connect(_transicionar_menu.bind(_on_multijugador_pulsado, boton_multi))
 
-	# SALIR: debajo de MULTIJUGADOR, un poco más pequeño
-	var boton_salir = crear_boton_en(menu_caja, t("exit_game"), 200, 60, 28)
+	var boton_salir = crear_boton_en(menu_caja, t("exit_game"), 200, 50, 28)
 	boton_salir.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	boton_salir.pressed.connect(_on_salir_pulsado)
 
 	campo_nombre.visible = true
 	boton_idioma.visible = true
 	actualizar_check()
-	boton_jugar.grab_focus.call_deferred()  # en PC se puede pulsar con Enter
+	boton_jugar.grab_focus.call_deferred()
+
+
+# Escribe cada novedad entre comillas dentro de "puntos"
+const PROXIMAS = {
+	"es": {"titulo": "Próximas updates", "pronto": "Próximamente...", "puntos": []},
+	"en": {"titulo": "Upcoming updates", "pronto": "Coming soon...", "puntos": []},
+	"ru": {"titulo": "Обновления", "pronto": "Скоро...", "puntos": []},
+}
+
+
+func _on_proximas_pulsado():
+	entradas_mods_seguidas = 0
+	limpiar_menu()
+	var datos = PROXIMAS.get(idioma, PROXIMAS["en"])
+	crear_etiqueta_menu(datos["titulo"], 48, Color(0, 0.6, 1))
+	if datos["puntos"].is_empty():
+		crear_etiqueta_menu(datos["pronto"], 28, Color(0.6, 0.6, 0.6))
+	for punto in datos["puntos"]:
+		var l = crear_etiqueta_menu("• " + punto, 24, Color(1, 1, 1))
+		l.custom_minimum_size = Vector2(900, 0)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var volver = crear_boton_en(menu_caja, t("back"), 240, 60, 30)
+	volver.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	volver.pressed.connect(mostrar_pantalla_principal)
+	volver.grab_focus.call_deferred()
 
 
 # Click en la puerta azul del menú: logro "Door" (solo la primera vez)
@@ -1138,12 +1579,77 @@ func limpiar_menu():
 	if campo_nombre:
 		campo_nombre.visible = false  # el nombre solo se ve en la pantalla principal
 		boton_check.visible = false
+		actualizar_check()
 		boton_idioma.visible = false
 		panel_idioma.visible = false
 	menu_caja.add_theme_constant_override("separation", 20)
 	for hijo in menu_caja.get_children():
 		menu_caja.remove_child(hijo)
 		hijo.queue_free()
+
+
+# Animaciones de interfaz de la beta 4.0.
+# Se ejecutan en el menú pausado, por lo que no añaden trabajo al bucle de juego.
+func animar_entrada_menu(control: Control):
+	if not menu_animaciones_activas or not is_instance_valid(control):
+		return
+
+	var orden = 0
+	if control.get_parent() is Control:
+		orden = maxi(0, control.get_parent().get_child_count() - 1)
+
+	var alpha_final = control.modulate.a
+	control.modulate.a = 0.0
+
+	if control is Button:
+		control.pivot_offset = control.custom_minimum_size * 0.5
+		control.scale = Vector2(0.94, 0.94)
+
+	var tween = control.create_tween()
+	tween.tween_interval(minf(float(orden) * 0.025, 0.28))
+	tween.tween_property(control, "modulate:a", alpha_final, 0.22).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	if control is Button:
+		tween.parallel().tween_property(control, "scale", Vector2.ONE, 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func configurar_boton_animado(boton: Button):
+	if not menu_animaciones_activas:
+		return
+	boton.pivot_offset = boton.custom_minimum_size * 0.5
+	boton.mouse_entered.connect(_animar_boton_menu.bind(boton, 1.045))
+	boton.mouse_exited.connect(_animar_boton_menu.bind(boton, 1.0))
+	boton.focus_entered.connect(_animar_boton_menu.bind(boton, 1.035))
+	boton.focus_exited.connect(_animar_boton_menu.bind(boton, 1.0))
+	boton.button_down.connect(_animar_boton_menu.bind(boton, 0.96))
+	boton.button_up.connect(_menu_boton_soltar.bind(boton))
+	animar_entrada_menu(boton)
+
+
+func _animar_boton_menu(boton: Button, factor: float):
+	if not is_instance_valid(boton):
+		return
+	if boton.has_meta("menu_tween"):
+		var anterior = boton.get_meta("menu_tween")
+		if anterior is Tween:
+			anterior.kill()
+
+	var tween = boton.create_tween()
+	boton.set_meta("menu_tween", tween)
+	tween.tween_property(boton, "scale", Vector2.ONE * factor, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func _menu_boton_soltar(boton: Button):
+	if not is_instance_valid(boton):
+		return
+	_animar_boton_menu(boton, 1.045 if boton.is_hovered() or boton.has_focus() else 1.0)
+
+
+func animar_puerta_menu(puerta: ColorRect):
+	if not menu_animaciones_activas:
+		return
+	var tween = puerta.create_tween().set_loops()
+	tween.tween_property(puerta, "color", Color(0.12, 0.72, 1.0), 1.15).set_trans(Tween.TRANS_SINE)
+	tween.tween_property(puerta, "color", Color(0.0, 0.42, 0.85), 1.15).set_trans(Tween.TRANS_SINE)
 
 
 func crear_etiqueta_menu(texto: String, tamano: int, color: Color) -> Label:
@@ -1153,6 +1659,7 @@ func crear_etiqueta_menu(texto: String, tamano: int, color: Color) -> Label:
 	etiqueta.modulate = color
 	etiqueta.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	menu_caja.add_child(etiqueta)
+	animar_entrada_menu(etiqueta)
 	return etiqueta
 
 
@@ -1162,6 +1669,7 @@ func crear_boton_en(padre: Node, texto: String, ancho: int, alto: int, fuente: i
 	boton.custom_minimum_size = Vector2(ancho, alto)
 	boton.add_theme_font_size_override("font_size", fuente)
 	padre.add_child(boton)
+	configurar_boton_animado(boton)
 	return boton
 
 
@@ -1171,11 +1679,7 @@ func _on_mods_desde_menu():
 	entradas_mods_seguidas += 1
 	if entradas_mods_seguidas >= ENTRADAS_PARA_CAMBIAR_NOMBRE:
 		entradas_mods_seguidas = 0
-		if nombre_bloqueado:
-			nombre_bloqueado = false
-			campo_nombre.editable = true
-			guardar_logros()
-			aviso_nombre_pendiente = true
+		pass  # antes desbloqueaba el nombre; ahora el nombre es de la cuenta
 	_on_mods_pulsado()
 
 
@@ -1277,7 +1781,7 @@ func _equipar_accesorio(id: String):
 
 func _volver_de_mods():
 	menu_caja.add_theme_constant_override("separation", 20)
-	mostrar_pantalla_principal()
+	_transicionar_menu(mostrar_pantalla_principal)
 
 
 # Una fila de la lista de mods: [foto con letras]  nombre + descripción  [botón]
@@ -1292,14 +1796,24 @@ func crear_fila_mod(mod: Dictionary):
 	foto.color = mod["fondo"]
 	foto.custom_minimum_size = Vector2(66, 66)  # chica para que quepan 5 mods
 	fila.add_child(foto)
-	var letras = Label.new()
-	letras.text = mod["letras"]
-	letras.add_theme_font_size_override("font_size", 28 if mod["letras"].length() <= 3 else 22)
-	letras.add_theme_color_override("font_color", mod["texto"])
-	letras.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	letras.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	foto.add_child(letras)
-	letras.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if mod["id"] == "kkk":
+		# Logo de The TRIPLE K: tres K en triángulo (1 arriba y 2 abajo)
+		for pos_k in [Vector2(24, -1), Vector2(7, 28), Vector2(41, 28)]:
+			var k = Label.new()
+			k.text = "K"
+			k.add_theme_font_size_override("font_size", 28)
+			k.add_theme_color_override("font_color", mod["texto"])
+			k.position = pos_k
+			foto.add_child(k)
+	else:
+		var letras = Label.new()
+		letras.text = mod["letras"]
+		letras.add_theme_font_size_override("font_size", 28 if mod["letras"].length() <= 3 else 22)
+		letras.add_theme_color_override("font_color", mod["texto"])
+		letras.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		letras.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		foto.add_child(letras)
+		letras.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	# Nombre y descripción
 	var textos = VBoxContainer.new()
@@ -1339,6 +1853,8 @@ func crear_fila_mod(mod: Dictionary):
 func mod_desbloqueado(id: String) -> bool:
 	if id == "ils":
 		return logro_slimekiller
+	if id == "kkk":
+		return kkk_desbloqueado
 	return true
 
 
@@ -1346,6 +1862,10 @@ func mod_desbloqueado(id: String) -> bool:
 func accesorio_desbloqueado(id: String) -> bool:
 	if id == "minero":
 		return logro_minero
+	if id == "pistolas":
+		return logro_pistolas
+	if id == "mochila":
+		return logro_mochila
 	return false
 
 
@@ -1393,6 +1913,11 @@ func obtener_skin(rojo: bool):
 			if rojo:
 				return {"color": Color(0.2, 0.5, 0.75), "cara": ""}  # celeste oscuro
 			return {"color": Color(0.02, 0.04, 0.18), "cara": ""}  # azul muy oscuro
+		"kkk":
+			# The TRIPLE K: normales negros con K blanca; los malos, al revés
+			if rojo:
+				return {"color": Color(1, 1, 1), "cara": "K", "cara_color": Color(0, 0, 0), "cara_tam": 44}
+			return {"color": Color(0.02, 0.02, 0.02), "cara": "K", "cara_color": Color(1, 1, 1), "cara_tam": 44}
 	return null
 
 
@@ -1411,8 +1936,8 @@ func poner_skin(bloque: Node, skin: Dictionary):
 	elif skin["cara"] != "":
 		var cara = Label.new()
 		cara.text = skin["cara"]
-		cara.add_theme_font_size_override("font_size", 26)
-		cara.add_theme_color_override("font_color", Color(0.25, 0.05, 0.2))
+		cara.add_theme_font_size_override("font_size", int(skin.get("cara_tam", 26)))
+		cara.add_theme_color_override("font_color", skin.get("cara_color", Color(0.25, 0.05, 0.2)))
 		cara.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		cara.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		cara.size = Vector2(tamaño_bloque, tamaño_bloque)
@@ -1462,6 +1987,31 @@ func _on_logros_pulsado(pagina = 0):
 	if pagina < 2:
 		var siguiente = crear_boton_flecha(fila, true)
 		siguiente.pressed.connect(_on_logros_pulsado.bind(pagina + 1))
+	# Flecha hacia arriba: la página especial de SECRETOS
+	var arriba = Button.new()
+	arriba.custom_minimum_size = Vector2(70, 60)
+	var punta = Polygon2D.new()
+	punta.polygon = PackedVector2Array([Vector2(-16, 10), Vector2(0, -14), Vector2(16, 10)])
+	punta.position = Vector2(35, 30)
+	punta.color = Color(1, 0.84, 0)
+	arriba.add_child(punta)
+	fila.add_child(arriba)
+	arriba.pressed.connect(_on_secretos_pulsado)
+
+
+# Página especial SECRETOS: logros escondidos
+func _on_secretos_pulsado():
+	limpiar_menu()
+	menu_caja.add_theme_constant_override("separation", 6)
+	crear_etiqueta_menu(t("secrets_title"), 52, Color(1, 0.84, 0))
+	mostrar_logro(kkk_desbloqueado, t("ach_kkk_n"), t("ach_kkk_d"))
+	mostrar_logro(logro_mochila, t("ach_mochila_n"), t("ach_mochila_d"))
+	mostrar_logro(false, "", "")
+	mostrar_logro(false, "", "")
+	var volver = crear_boton_en(menu_caja, t("back"), 240, 60, 36)
+	volver.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	volver.pressed.connect(_on_logros_pulsado.bind(0))
+	volver.grab_focus.call_deferred()
 
 
 # Botón con una flecha dibujada (derecha o izquierda) para cambiar de página
@@ -1477,6 +2027,7 @@ func crear_boton_flecha(padre: Node, hacia_derecha: bool) -> Button:
 	flecha.color = Color(1, 1, 1)
 	boton.add_child(flecha)
 	padre.add_child(boton)
+	configurar_boton_animado(boton)
 	return boton
 
 
@@ -1539,6 +2090,7 @@ func _on_raiz_hitbox_pulsada():
 
 func _on_jugar_pulsado():
 	# Segunda pantalla del menú: ¿En qué juegas?
+	nube_sincronizar()  # trae/sube tus datos de la nube según tu nombre de usuario
 	entradas_mods_seguidas = 0
 	limpiar_menu()
 
@@ -1551,6 +2103,9 @@ func _on_jugar_pulsado():
 
 	var boton_pc = crear_boton_menu("PC")
 	boton_pc.pressed.connect(_elegir_dispositivo.bind("pc"))
+
+	var boton_laptop = crear_boton_menu("LAPTOP")
+	boton_laptop.pressed.connect(_elegir_dispositivo.bind("laptop"))
 
 	var boton_telefono = crear_boton_menu(t("phone"))
 	boton_telefono.pressed.connect(_elegir_dispositivo.bind("telefono"))
@@ -1577,7 +2132,7 @@ func crear_flecha_volver(destino: Callable) -> Button:
 # Conexión gratis sin servidor: el que crea la sala es el "host" y el código de la sala es su IP codificada.
 # Más adelante se puede cambiar por un servidor: solo habría que cambiar mp_crear_sala() y mp_unirse().
 const PUERTO_MP = 24680
-const VERSION_MP = "4.0.0"
+const VERSION_MP = "1.0.1"
 const ALFABETO_COD = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const COLORES_MP = [Color(0.3, 0.8, 1), Color(1, 0.55, 0.3), Color(0.5, 1, 0.4), Color(1, 0.9, 0.3)]
 const META_OPCIONES = [3, 5, 10, 15, 20, 25, 30, 40, 45]
@@ -1762,6 +2317,8 @@ class RelayPeer extends MultiplayerPeerExtension:
 var mp: Dictionary = {}
 var mp_en_lobby = false
 var mp_firma = ""
+var mp_nombres_vistos: Array = []
+var mp_codigos_mostrados: Dictionary = {}
 var mp_campo_codigo: LineEdit
 var mp_lbl_estado: Label
 var mp_hilo: Thread
@@ -1769,6 +2326,7 @@ var mp_sync_activo = false
 var mp_token = 0
 var mp_intento = 0
 var mp_tick = 0
+var mp_nivel_enviado = -1
 var mp_congelado = false
 var mp_fantasmas = {}
 var mp_lbl_rank: Label
@@ -1983,6 +2541,8 @@ func _on_multijugador_pulsado():
 	crear_etiqueta_menu(t("which_device"), 56, Color(0, 0.6, 1))
 	var boton_pc = crear_boton_menu("PC")
 	boton_pc.pressed.connect(mp_elegir_dispositivo.bind("pc"))
+	var boton_laptop = crear_boton_menu("LAPTOP")
+	boton_laptop.pressed.connect(mp_elegir_dispositivo.bind("laptop"))
 	var boton_tel = crear_boton_menu(t("phone"))
 	boton_tel.pressed.connect(mp_elegir_dispositivo.bind("telefono"))
 	crear_flecha_volver(mostrar_pantalla_principal)
@@ -2000,7 +2560,7 @@ func mp_menu_principal():
 	crear_etiqueta_menu(t("multiplayer"), 56, Color(0, 0.6, 1))
 	crear_etiqueta_menu(t("mp_cross"), 22, Color(0.6, 0.6, 0.6))
 	var crear = crear_boton_menu(t("mp_create"))
-	crear.pressed.connect(mp_crear_sala)
+	crear.pressed.connect(_transicionar_menu.bind(mp_crear_sala, crear))
 	var entrar = crear_boton_menu(t("mp_join"))
 	entrar.pressed.connect(mp_pantalla_unirse)
 	crear_flecha_volver(_on_multijugador_pulsado)
@@ -2318,6 +2878,10 @@ func mp_procesar(emisor: int, accion: String, arg):
 			var id = int(arg)
 			if id == 1 or id == emisor or not mp.nombres.has(id):
 				return
+			if id < 0:  # un bot: simplemente se quita
+				mp.nombres.erase(id)
+				mp_difundir()
+				return
 			if accion == "banear":
 				var ip = mp.ips.get(id, "")
 				if ip != "" and not mp.baneados.has(ip):
@@ -2327,7 +2891,7 @@ func mp_procesar(emisor: int, accion: String, arg):
 			if multiplayer.multiplayer_peer != null:
 				multiplayer.multiplayer_peer.disconnect_peer(id)
 		"lider":
-			if mp.nombres.has(int(arg)):
+			if mp.nombres.has(int(arg)) and int(arg) > 0:
 				mp.lider = int(arg)
 				mp_difundir()
 		"max":
@@ -2375,6 +2939,8 @@ func mp_sala_cerrada():
 func mp_mostrar_lobby():
 	mp_en_lobby = true
 	mp_firma = ""
+	mp_nombres_vistos = [multiplayer.get_unique_id()]
+	mp_codigos_mostrados.clear()
 	mp_refrescar_lobby()
 
 
@@ -2394,31 +2960,47 @@ func mp_refrescar_lobby():
 
 	crear_etiqueta_menu(t("mp_room"), 44, azul)
 
-	# Códigos de la sala
-	var hay_codigo = false
-	for par in [[t("mp_code_net"), mp.cod_net], [t("mp_code_lan"), mp.cod_lan]]:
-		if par[1] == "":
-			continue
-		hay_codigo = true
-		var fila_c = HBoxContainer.new()
-		fila_c.alignment = BoxContainer.ALIGNMENT_CENTER
-		fila_c.add_theme_constant_override("separation", 12)
-		menu_caja.add_child(fila_c)
-		var lc = Label.new()
-		lc.text = par[0] + ":  " + par[1]
-		lc.add_theme_font_size_override("font_size", 32)
-		lc.modulate = Color(1, 0.84, 0)
-		fila_c.add_child(lc)
-		var bc = crear_boton_en(fila_c, t("mp_copy"), 110, 38, 18)
-		bc.pressed.connect(func(): DisplayServer.clipboard_set(par[1]))
-	if mp.buscando:
-		crear_etiqueta_menu(t("mp_wake") if url_relay != "" else t("mp_searching"), 20, gris)
-	elif not hay_codigo:
+	# Estado de conexión y código.
+	# No se dibuja ningún icono Wi-Fi aquí: solo «Connecting» y el código.
+	# El código entra con una ola de caracteres de izquierda a derecha.
+	var codigo_visible := ""
+	var etiqueta_codigo := ""
+	if str(mp.cod_net) != "":
+		codigo_visible = str(mp.cod_net)
+		etiqueta_codigo = str(t("mp_code_net"))
+	elif str(mp.cod_lan) != "":
+		codigo_visible = str(mp.cod_lan)
+		etiqueta_codigo = str(t("mp_code_lan"))
+
+	var fila_estado = HBoxContainer.new()
+	fila_estado.alignment = BoxContainer.ALIGNMENT_CENTER
+	fila_estado.add_theme_constant_override("separation", 12)
+	menu_caja.add_child(fila_estado)
+
+	var conectando = Label.new()
+	conectando.text = t("mp_connecting")
+	conectando.add_theme_font_size_override("font_size", 20)
+	conectando.modulate = gris
+	fila_estado.add_child(conectando)
+
+	if codigo_visible != "":
+		var texto_ola = WaveCodeText.new()
+		fila_estado.add_child(texto_ola)
+		var clave_codigo = etiqueta_codigo + ":" + codigo_visible
+		var animar_codigo := not mp_codigos_mostrados.has(clave_codigo)
+		mp_codigos_mostrados[clave_codigo] = true
+		texto_ola.establecer_codigo(codigo_visible, animar_codigo)
+	elif not mp.buscando:
 		crear_etiqueta_menu(t("mp_no_net"), 22, Color(1, 0.4, 0.4))
 
-	# Jugadores
+	# Detectar los IDs que aparecieron desde la última actualización.
 	var ids = mp.nombres.keys()
 	ids.sort()
+	var jugadores_nuevos: Array = []
+	for id in ids:
+		if not mp_nombres_vistos.has(id):
+			jugadores_nuevos.append(id)
+			mp_nombres_vistos.append(id)
 	crear_etiqueta_menu(t("mp_players") % [ids.size(), mp.max], 26, gris)
 	for id in ids:
 		var fila = HBoxContainer.new()
@@ -2431,6 +3013,8 @@ func mp_refrescar_lobby():
 		nom.modulate = mp_color(id)
 		nom.custom_minimum_size = Vector2(300, 0)
 		fila.add_child(nom)
+		if jugadores_nuevos.has(id):
+			_mp_animar_entrada_jugador.call_deferred(nom, fila, id)
 		var marca = Label.new()
 		marca.text = t("mp_leader") if id == mp.lider else ""
 		marca.add_theme_font_size_override("font_size", 22)
@@ -2455,14 +3039,14 @@ func mp_refrescar_lobby():
 	lm.text = t("mp_mode")
 	lm.add_theme_font_size_override("font_size", 24)
 	fila_m.add_child(lm)
-	for m in ["race", "1v1", "2v2", "1v1v1"]:
+	for m in ["race", "1v1", "2v2", "1v1v1", "1v1v1v1"]:
 		if m == "1v1":
 			var lp = Label.new()
 			lp.text = "PVP"
 			lp.add_theme_font_size_override("font_size", 22)
 			lp.modulate = Color(1, 0.5, 0.5)
 			fila_m.add_child(lp)
-		var bm = crear_boton_en(fila_m, "RACE" if m == "race" else m, 110 if m == "race" else 90, 44, 22)
+		var bm = crear_boton_en(fila_m, "RACE" if m == "race" else m, 110 if m == "race" else (130 if m == "1v1v1v1" else 90), 44, 22)
 		bm.disabled = mp.modo == m or not soy_lider
 		if mp.modo == m:
 			bm.modulate = Color(1, 0.84, 0)
@@ -2495,8 +3079,50 @@ func mp_refrescar_lobby():
 			crear_etiqueta_menu(t("mp_need_n") % necesarios if es_pvp else t("mp_need_players"), 20, gris)
 	else:
 		crear_etiqueta_menu(t("mp_wait_leader"), 26, gris)
+	if tiene_consola():
+		var bz = crear_boton_en(menu_caja, "Z  " + t("console"), 200, 40, 20)
+		bz.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		bz.pressed.connect(abrir_consola)
 	var volver = crear_flecha_volver(mp_salir)
 	volver.grab_focus.call_deferred()
+
+
+func _mp_animar_entrada_jugador(nombre_label: Label, fila: HBoxContainer, id):
+	if not is_instance_valid(nombre_label) or not is_instance_valid(fila):
+		return
+	await get_tree().process_frame
+	if not is_instance_valid(nombre_label) or not is_instance_valid(fila):
+		return
+	nombre_label.pivot_offset = nombre_label.size * 0.5
+	nombre_label.scale = Vector2(0.72, 0.72)
+
+	# Pequeña explosión de partículas usando el color asignado al jugador.
+	var particulas = CPUParticles2D.new()
+	particulas.position = nombre_label.position + nombre_label.size * 0.5
+	particulas.emitting = false
+	particulas.one_shot = true
+	particulas.amount = 18
+	particulas.lifetime = 0.65
+	particulas.explosiveness = 1.0
+	particulas.direction = Vector2.UP
+	particulas.spread = 180.0
+	particulas.initial_velocity_min = 45.0
+	particulas.initial_velocity_max = 115.0
+	particulas.gravity = Vector2(0, 95)
+	particulas.scale_amount_min = 2.0
+	particulas.scale_amount_max = 4.0
+	particulas.color = mp_color(id)
+	fila.add_child(particulas)
+	particulas.emitting = true
+	particulas.finished.connect(func():
+		if is_instance_valid(particulas):
+			particulas.queue_free()
+	)
+
+	var pop = create_tween()
+	pop.set_parallel(false)
+	pop.tween_property(nombre_label, "scale", Vector2(1.28, 1.28), 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	pop.tween_property(nombre_label, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
 
 
 func mp_selector(fila: HBoxContainer, titulo: String, valor: String, activo: bool, accion: String):
@@ -2530,10 +3156,10 @@ const PVP_HP = 100
 const PVP_RESPAWN = 10
 const PVP_VEL_BALA = 760.0
 const PVP_ALCANCE = 760.0
-const PVP_CADENCIA = 0.28
+const PVP_CADENCIA = 0.4
 const PVP_CERCA = 150.0       # teléfono: por debajo de esta distancia el aimbot dispara solo
 const PVP_LEJOS = 900.0       # teléfono: el aimbot apunta al rival más cercano dentro de este alcance
-const PVP_JUGADORES = {"1v1": 2, "2v2": 4, "1v1v1": 3}
+const PVP_JUGADORES = {"1v1": 2, "2v2": 4, "1v1v1": 3, "1v1v1v1": 4}
 
 var pvp_hp = PVP_HP
 var pvp_vivo = true
@@ -2543,6 +3169,12 @@ var pvp_serial = 0
 var pvp_balas: Array = []
 var pvp_obstaculos: Array = []
 var pvp_fin_enviado = false
+var pvp_caido = false           # derribado: 10 s para que un compañero te reanime (F) o pierdes la vida
+var pvp_reanim_t = 0.0
+var pvp_pista = false
+const PVP_CAIDO_T = 10.0
+const PVP_REANIMAR_T = 1.2
+const PVP_REANIMAR_DIST = 90.0
 var pvp_lbl_centro: Label
 var pvp_barra: ColorRect
 var pvp_lbl_hp: Label
@@ -2581,6 +3213,8 @@ func pvp_punto(id) -> Vector2:
 			return Vector2(96, (224 if slot == 0 else 416) if dos else 320)
 		1:
 			return Vector2(1056, (224 if slot == 0 else 416) if dos else 320)
+		3:
+			return Vector2(576, 608)
 	return Vector2(576, 96)
 
 
@@ -2666,9 +3300,13 @@ func pvp_empezar(semilla: int, modo: String, equipos: Dictionary):
 	mp.vivo = {}
 	mp.kills = {}
 	mp.muertes = {}
+	mp.caido = {}
 	mp.pos = {}
 	mp.intentos = {}
 	mp.progreso = {}
+	pvp_caido = false
+	pvp_reanim_t = 0.0
+	pvp_pista = false
 	for id in mp.nombres:
 		mp.hp[id] = PVP_HP
 		mp.vivo[id] = true
@@ -2717,6 +3355,7 @@ func pvp_empezar(semilla: int, modo: String, equipos: Dictionary):
 	boton_pausa.visible = es_tel
 	actualizar_arma_visual()
 	actualizar_botones_accion()
+	actualizar_velocidad()
 	if jugador:
 		jugador.position = pvp_punto(multiplayer.get_unique_id())
 		jugador.visible = true
@@ -2770,6 +3409,10 @@ func pvp_actualizar_hud():
 	pvp_barra.size.x = 220.0 * hp / float(PVP_HP)
 	pvp_barra.color = Color(0.2, 0.9, 0.3).lerp(Color(0.95, 0.15, 0.1), 1.0 - hp / float(PVP_HP))
 	pvp_lbl_hp.text = "%d HP" % hp
+	var firma = str([mp.nombres, mp.hp, mp.kills, mp.muertes, mp.caido.keys(), mp.equipos])
+	if mp_filas.get_meta("firma", "") == firma:
+		return
+	mp_filas.set_meta("firma", firma)
 	for h in mp_filas.get_children():
 		h.queue_free()
 	var y = 0
@@ -2779,7 +3422,7 @@ func pvp_actualizar_hud():
 		if id == yo:
 			continue
 		var l = Label.new()
-		l.text = "%s  K%d" % [str(mp.nombres[id]).left(8), int(mp.kills.get(id, 0))]
+		l.text = "%s  K%d%s" % [str(mp.nombres[id]).left(8), int(mp.kills.get(id, 0)), "  (!)" if mp.caido.has(id) else ""]
 		l.add_theme_font_size_override("font_size", 18)
 		l.modulate = pvp_color(id)
 		l.position = Vector2(0, y)
@@ -2807,12 +3450,17 @@ func pvp_actualizar_hud():
 
 
 # ---------- Cada fotograma ----------
+# El aimbot del PVP es para laptops (opción LAPTOP del menú) y teléfonos; el PC de escritorio no lo tiene
+func es_laptop() -> bool:
+	return dispositivo_actual == "laptop"
+
+
 func pvp_objetivo() -> Array:
 	# Rival vivo más cercano: [posición, distancia] (vacío si no hay)
 	var yo = multiplayer.get_unique_id()
 	var mejor = []
 	for id in mp.nombres:
-		if id == yo or pvp_es_equipo(id, yo) or not mp.vivo.get(id, true) or not mp.pos.has(id):
+		if id == yo or pvp_es_equipo(id, yo) or not mp.vivo.get(id, true) or mp.caido.has(id) or not mp.pos.has(id):
 			continue
 		var p: Vector2 = mp.pos[id]
 		var d = jugador.position.distance_to(p)
@@ -2830,8 +3478,11 @@ func pvp_procesar(delta):
 		jugador.modulate = Color(1, 1, 1, 1.0 if int(pvp_inv * 8) % 2 == 0 else 0.3)
 		if pvp_inv <= 0.0:
 			jugador.modulate = Color(1, 1, 1, 1)
+	elif pvp_caido:
+		jugador.modulate = Color(1, 0.5, 0.5, 0.6)
 	var yo = multiplayer.get_unique_id()
-	var activo = pvp_vivo and not mp_congelado and pausa_capa == null
+	pvp_procesar_caidos(delta)
+	var activo = pvp_vivo and not pvp_caido and not mp_congelado and pausa_capa == null
 	if activo:
 		var es_tel = dispositivo_actual == "telefono"
 		var quiere_disparar = false
@@ -2851,25 +3502,42 @@ func pvp_procesar(delta):
 			if haz.length() > 4.0:
 				mirando = haz.normalized()
 			quiere_disparar = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+			# Aimbot solo en laptops (con batería): con el trackpad es difícil apuntar. En un PC de
+			# escritorio con mouse no hay aimbot. De lejos solo apunta; de muy cerca también dispara solo
+			var obj_pc = pvp_objetivo() if es_laptop() else []
+			if not obj_pc.is_empty():
+				mirando = (obj_pc[0] - jugador.position).normalized()
+				if obj_pc[1] <= PVP_CERCA:
+					quiere_disparar = true
 		if arma_nodo:
 			arma_nodo.rotation = mirando.angle()
 			arma_nodo.scale.y = -1.0 if mirando.x < 0 else 1.0
 		if quiere_disparar and pvp_cd <= 0.0:
-			pvp_cd = PVP_CADENCIA
-			pvp_serial += 1
-			var origen = jugador.position + mirando * 32.0
-			pvp_crear_bala(yo, pvp_serial, origen, mirando)
-			pvp_disparo.rpc(pvp_serial, origen, mirando)
+			if accesorio_activo == "pistolas":
+				# Pistolas dobles en PVP: 2 balas por disparo (cada una con 55 % del daño) y 20 % más rápido
+				pvp_cd = PVP_CADENCIA * 0.8
+				var lado_p = mirando.rotated(PI / 2.0) * 14.0
+				for signo in [1.0, -1.0]:
+					pvp_serial += 1
+					var origen_p = jugador.position + mirando * 32.0 + lado_p * signo
+					pvp_crear_bala(yo, pvp_serial, origen_p, mirando, 0.55)
+					pvp_disparo.rpc(pvp_serial, origen_p, mirando, 0.55)
+			else:
+				pvp_cd = PVP_CADENCIA
+				pvp_serial += 1
+				var origen = jugador.position + mirando * 32.0
+				pvp_crear_bala(yo, pvp_serial, origen, mirando)
+				pvp_disparo.rpc(pvp_serial, origen, mirando)
 	pvp_mover_balas(delta)
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func pvp_disparo(serial: int, origen: Vector2, dir: Vector2):
+func pvp_disparo(serial: int, origen: Vector2, dir: Vector2, mult: float = 1.0):
 	if mp.get("pvp", false) and mp.en_carrera:
-		pvp_crear_bala(multiplayer.get_remote_sender_id(), serial, origen, dir)
+		pvp_crear_bala(multiplayer.get_remote_sender_id(), serial, origen, dir, mult)
 
 
-func pvp_crear_bala(tirador: int, serial: int, origen: Vector2, dir: Vector2):
+func pvp_crear_bala(tirador: int, serial: int, origen: Vector2, dir: Vector2, mult: float = 1.0):
 	var nodo = ColorRect.new()
 	nodo.size = Vector2(12, 12)
 	nodo.pivot_offset = Vector2(6, 6)
@@ -2880,7 +3548,7 @@ func pvp_crear_bala(tirador: int, serial: int, origen: Vector2, dir: Vector2):
 	nodo.add_to_group("pvp_nodos")
 	add_child(nodo)
 	pvp_balas.append({"tirador": tirador, "serial": serial, "pos": origen, "origen": origen,
-		"vel": dir.normalized() * PVP_VEL_BALA, "nodo": nodo})
+		"vel": dir.normalized() * PVP_VEL_BALA, "nodo": nodo, "mult": mult})
 
 
 func pvp_quitar_bala(tirador: int, serial: int):
@@ -2910,13 +3578,25 @@ func pvp_mover_balas(delta):
 					muere = true
 					break
 		# Solo mi propio jugador decide si lo golpean a mí
-		if not muere and b["tirador"] != yo and pvp_vivo and pvp_inv <= 0.0 and not pvp_es_equipo(b["tirador"], yo) and caja_yo.has_point(p):
+		if not muere and b["tirador"] != yo and pvp_vivo and not pvp_caido and pvp_inv <= 0.0 and not pvp_es_equipo(b["tirador"], yo) and caja_yo.has_point(p):
 			var t_dist = clampf(recorrido / PVP_ALCANCE, 0.0, 1.0)
-			var dano = int(round(lerpf(40.0, 10.0, t_dist)))  # más cerca = más daño
+			var dano = maxi(int(round(lerpf(12.0, 4.0, t_dist) * float(b.get("mult", 1.0)))), 1)  # más cerca = más daño (parejo: el aimbot lo tienen todos)
 			pvp_hp = maxi(pvp_hp - dano, 0)
 			pvp_impacto.rpc(b["tirador"], b["serial"], pvp_hp)
 			pvp_aplicar_impacto(yo, b["tirador"], b["serial"], pvp_hp)
 			return
+		# Los bots los controla el host: él decide si una bala les da
+		if not muere and mp.get("host", false):
+			for bid in bots_sim:
+				var bb: Dictionary = bots_sim[bid]
+				if bid == b["tirador"] or not mp.vivo.get(bid, true) or mp.caido.has(bid) or bb.inv > 0.0 or pvp_es_equipo(b["tirador"], bid):
+					continue
+				if Rect2(bb.pos - Vector2(27, 27), Vector2(54, 54)).has_point(p):
+					var dano_b = maxi(int(round(lerpf(12.0, 4.0, clampf(recorrido / PVP_ALCANCE, 0.0, 1.0)) * float(b.get("mult", 1.0)))), 1)
+					bb.hp = maxi(int(bb.hp) - dano_b, 0)
+					pvp_impacto_bot.rpc(bid, b["tirador"], b["serial"], bb.hp)
+					pvp_aplicar_impacto(bid, b["tirador"], b["serial"], bb.hp)
+					return
 		if muere:
 			quitar.append(b)
 	for b in quitar:
@@ -2931,18 +3611,114 @@ func pvp_impacto(tirador: int, serial: int, hp: int):
 		pvp_aplicar_impacto(multiplayer.get_remote_sender_id(), tirador, serial, hp)
 
 
+func pvp_hay_equipos() -> bool:
+	return mp.get("modo", "") == "2v2"
+
+
 func pvp_aplicar_impacto(victima: int, tirador: int, serial: int, hp: int):
 	pvp_quitar_bala(tirador, serial)
 	mp.hp[victima] = hp
-	if hp <= 0 and mp.vivo.get(victima, true):
-		mp.vivo[victima] = false
-		mp.muertes[victima] = int(mp.muertes.get(victima, 0)) + 1
-		mp.kills[tirador] = int(mp.kills.get(tirador, 0)) + 1
-		if victima == multiplayer.get_unique_id():
-			pvp_morir()
-		if mp.host:
-			pvp_revisar_fin()
+	if hp <= 0 and mp.vivo.get(victima, true) and not mp.caido.has(victima):
+		if pvp_hay_equipos():
+			# Con compañeros no mueres al instante: caes y tienes 10 s para que te reanimen (F)
+			mp.caido[victima] = {"t": PVP_CAIDO_T, "por": tirador}
+			if victima == multiplayer.get_unique_id():
+				pvp_caer()
+		else:
+			pvp_aplicar_muerte(victima, tirador)
 	pvp_actualizar_hud()
+
+
+# Se pierde la vida de verdad (sin compañeros: al instante; con compañeros: al acabarse los 10 s)
+func pvp_aplicar_muerte(victima: int, tirador: int):
+	mp.caido.erase(victima)
+	if not mp.vivo.get(victima, true):
+		return
+	mp.vivo[victima] = false
+	mp.muertes[victima] = int(mp.muertes.get(victima, 0)) + 1
+	mp.kills[tirador] = int(mp.kills.get(tirador, 0)) + 1
+	if victima == multiplayer.get_unique_id():
+		pvp_caido = false
+		actualizar_velocidad()
+		pvp_morir()
+	if mp.host:
+		pvp_revisar_fin()
+	pvp_actualizar_hud()
+
+
+@rpc("any_peer", "call_local", "reliable")
+func pvp_muerte(victima: int, tirador: int):
+	if mp.get("pvp", false):
+		pvp_aplicar_muerte(victima, tirador)
+
+
+func pvp_caer():
+	pvp_caido = true
+	pvp_reanim_t = 0.0
+	actualizar_velocidad()
+	if jugador:
+		jugador.modulate = Color(1, 0.5, 0.5, 0.6)
+
+
+@rpc("any_peer", "call_local", "reliable")
+func pvp_reanimar(victima: int):
+	if not mp.get("pvp", false) or not mp.caido.has(victima):
+		return
+	mp.caido.erase(victima)
+	mp.hp[victima] = PVP_HP / 2
+	if victima == multiplayer.get_unique_id():
+		pvp_caido = false
+		pvp_hp = PVP_HP / 2
+		pvp_inv = 2.0
+		actualizar_velocidad()
+		if is_instance_valid(pvp_lbl_centro):
+			pvp_lbl_centro.text = ""
+	if mp.host and bots_sim.has(victima):
+		bots_sim[victima].hp = PVP_HP / 2
+		bots_sim[victima].inv = 2.0
+	pvp_actualizar_hud()
+
+
+# Cuenta atrás de los derribados (cada uno la suya; el host la de los bots) y reanimar con F
+func pvp_procesar_caidos(delta):
+	var yo = multiplayer.get_unique_id()
+	for id in mp.caido.keys():
+		var c = mp.caido[id]
+		c["t"] = float(c["t"]) - delta
+		if float(c["t"]) <= 0.0 and (id == yo or (mp.host and bots_sim.has(id))):
+			var por = int(c["por"])
+			mp.caido.erase(id)
+			pvp_muerte.rpc(id, por)
+	if not is_instance_valid(pvp_lbl_centro) or jugador == null:
+		return
+	if pvp_caido and mp.caido.has(yo):
+		pvp_lbl_centro.text = t("pvp_down") % ceili(float(mp.caido[yo]["t"]))
+		return
+	if not pvp_vivo:
+		return
+	# Reanimar a un compañero derribado: mantén F a su lado (en teléfono basta con quedarte junto a él)
+	var cerca = -1
+	for id in mp.caido:
+		if id != yo and pvp_es_equipo(id, yo) and mp.pos.has(id) and jugador.position.distance_to(mp.pos[id]) <= PVP_REANIMAR_DIST:
+			cerca = id
+			break
+	if cerca == -1 or mp_congelado or pausa_capa != null:
+		pvp_reanim_t = 0.0
+		if pvp_pista:
+			pvp_pista = false
+			pvp_lbl_centro.text = ""
+		return
+	pvp_pista = true
+	var apretando = Input.is_key_pressed(KEY_F) or dispositivo_actual == "telefono"
+	if apretando:
+		pvp_reanim_t += delta
+		pvp_lbl_centro.text = t("pvp_reviving")
+		if pvp_reanim_t >= PVP_REANIMAR_T:
+			pvp_reanim_t = 0.0
+			pvp_reanimar.rpc(cerca)
+	else:
+		pvp_reanim_t = 0.0
+		pvp_lbl_centro.text = t("pvp_revive_hint")
 
 
 # Perdiste una vida: 10 s esperando y reapareces con la vida llena
@@ -3112,8 +3888,10 @@ func pvp_actualizar_fantasmas(delta):
 		if id == yo:
 			continue
 		var g = mp_fantasma(id)
+		mp_poner_accesorio(g, id)
 		var visible_ = mp.vivo.get(id, true) and mp.pos.has(id)
 		g.visible = visible_
+		g.modulate = Color(1, 0.5, 0.5, 0.6) if mp.caido.has(id) else Color(1, 1, 1, 1)
 		if visible_:
 			var objetivo: Vector2 = mp.pos[id]
 			if g.position.distance_to(objetivo) > 200.0:
@@ -3124,6 +3902,264 @@ func pvp_actualizar_fantasmas(delta):
 		if not mp.nombres.has(id):
 			mp_fantasmas[id].queue_free()
 			mp_fantasmas.erase(id)
+
+
+# ==========================================
+# BOTS (comando de consola "bot", solo el dueño)
+# ==========================================
+# Los bots viven en la lista de jugadores con id negativo (-1, -2...). Los controla el host:
+# en RACE avanzan por los niveles a su ritmo; en PVP se mueven, disparan y reaparecen.
+var bots_sim = {}
+var bot_tick = 0
+var bot_serial = 0
+
+
+# Solo el host: llena todos los huecos libres de la sala con bots. Devuelve el texto para la consola.
+func mp_llenar_bots() -> String:
+	if not mp.host or mp.en_carrera:
+		return t("bot_no_ahora")
+	var agregados = 0
+	while mp.nombres.size() < mp.max:
+		var id = -1
+		while mp.nombres.has(id):
+			id -= 1
+		var k = 1
+		while ("BOT%d" % k) in mp.nombres.values():
+			k += 1
+		mp.nombres[id] = "BOT%d" % k
+		agregados += 1
+	if agregados == 0:
+		return t("bot_sala_llena")
+	mp_difundir()
+	return t("bot_agregado") % agregados
+
+
+# Teletransporta la progresión simulada de un bot durante una carrera RACE.
+# El host es la autoridad de bots_sim; los clientes reciben el nuevo estado por mp_bot_estado.
+func mp_tp_bot(id: int, nivel: int):
+	if not mp.get("host", false) or not mp.get("en_carrera", false) or mp.get("pvp", false):
+		return false
+	if not mp.nombres.has(id) or id >= 0 or nivel < 1 or nivel > int(mp.meta) or mp_pos_llegada(id) >= 0:
+		return false
+	if not bots_sim.has(id):
+		# Por si el comando llega justo al iniciar la carrera, crea el estado RACE del bot.
+		bots_sim[id] = {"mod": "base", "mira": 0.0, "nivel": 1, "t": 0.0, "dur": randf_range(16.0, 32.0)}
+	var b: Dictionary = bots_sim[id]
+	b["nivel"] = nivel
+	b["t"] = 0.0
+	b["dur"] = randf_range(16.0, 32.0)
+	bots_sim[id] = b
+	mp.progreso[id] = nivel
+	mp.intentos[id] = 0
+	var f = 0.0
+	mp.pos[id] = Vector2(96.0 + f * 960.0, 320.0)
+	mp_guardar_aspecto(id, "", str(b.get("mod", "base")), float(b.get("mira", 0.0)))
+	mp_bot_estado.rpc(id, nivel, 0, mp.pos[id], str(b.get("mod", "base")), float(b.get("mira", 0.0)))
+	mp_actualizar_hud()
+	return true
+
+
+func mp_bot_resultado(texto: String):
+	if consola_aviso and is_instance_valid(consola_aviso):
+		consola_aviso.modulate = Color(0.4, 1, 0.4)
+		consola_aviso.text = texto
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func mp_pedir_bot():
+	if not mp.host:
+		return
+	var emisor = multiplayer.get_remote_sender_id()
+	if str(mp.nombres.get(emisor, "")) != NOMBRE_DUENO:
+		return
+	mp_bot_respuesta.rpc_id(emisor, mp_llenar_bots())
+
+
+@rpc("authority", "call_remote", "reliable")
+func mp_bot_respuesta(texto: String):
+	mp_bot_resultado(texto)
+
+
+func mp_pos_de(id) -> Vector2:
+	if id == multiplayer.get_unique_id():
+		return jugador.position if jugador else Vector2.ZERO
+	return mp.pos.get(id, Vector2(-999, -999))
+
+
+func bots_iniciar():
+	bots_sim = {}
+	bot_tick = 0
+	if not mp.get("host", false):
+		return
+	for id in mp.nombres:
+		if int(id) >= 0:
+			continue
+		if mp.get("pvp", false):
+			bots_sim[id] = {"mod": ["base", "ilp", "ily", "ilg", "ilb", "ils"][randi() % 6], "mira": 0.0, "pos": pvp_punto(id), "cd": randf_range(0.8, 1.5), "rev": 0.0, "muerto": false,
+				"inv": 0.0, "hp": PVP_HP, "lado": 1.0, "t_lado": randf_range(1.0, 2.0)}
+			mp.pos[id] = pvp_punto(id)
+		else:
+			bots_sim[id] = {"mod": ["base", "ilp", "ily", "ilg", "ilb", "ils"][randi() % 6], "mira": 0.0, "nivel": 1, "t": 0.0, "dur": randf_range(16.0, 32.0)}
+			mp.progreso[id] = 1
+			mp.intentos[id] = 0
+
+
+func bots_procesar(delta):
+	if bots_sim.is_empty() or mp_congelado or not mp.get("en_carrera", false) or multiplayer.multiplayer_peer == null:
+		return
+	bot_tick += 1
+	for id in bots_sim.keys():
+		if not mp.nombres.has(id):
+			bots_sim.erase(id)
+			continue
+		var b: Dictionary = bots_sim[id]
+		if mp.get("pvp", false):
+			bot_pvp(id, b, delta)
+		else:
+			bot_carrera(id, b, delta)
+		mp_guardar_aspecto(id, "", str(b["mod"]), float(b["mira"]))
+		if bot_tick % 3 == 0 and mp.pos.has(id):
+			mp_bot_estado.rpc(id, int(mp.progreso.get(id, 1)), int(mp.intentos.get(id, 0)), mp.pos[id], str(b["mod"]), float(b["mira"]))
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func mp_bot_estado(id: int, nivel: int, intento: int, p: Vector2, mod: String = "base", mira: float = 0.0):
+	mp_guardar_aspecto(id, "", mod, mira)
+	mp.progreso[id] = nivel
+	mp.intentos[id] = intento
+	mp.pos[id] = p
+
+
+# RACE: el bot cruza cada nivel en 16 a 32 s y llega a la meta como un jugador más
+func bot_carrera(id, b: Dictionary, delta):
+	b["t"] += delta
+	var f = clampf(float(b["t"]) / float(b["dur"]), 0.0, 1.0)
+	mp.progreso[id] = int(b["nivel"])
+	mp.intentos[id] = 0
+	mp.pos[id] = Vector2(96.0 + f * 960.0, 320.0 + sin(float(b["t"]) * 2.0) * 120.0)
+	if b["t"] >= b["dur"]:
+		b["t"] = 0.0
+		b["nivel"] += 1
+		b["dur"] = randf_range(16.0, 32.0)
+		if b["nivel"] > mp.meta:
+			bots_sim.erase(id)
+			mp_registrar_llegada(id, Time.get_ticks_msec() - int(mp.t0))
+
+
+# PVP: busca al rival más cercano, se mantiene a media distancia y dispara (más lento que una persona)
+func bot_pvp(id, b: Dictionary, delta):
+	if mp.caido.has(id):
+		mp.pos[id] = b["pos"]  # derribado: quieto hasta que lo reanimen o muera
+		return
+	var vivo = mp.vivo.get(id, true)
+	if not vivo:
+		if not b["muerto"]:
+			b["muerto"] = true
+			b["rev"] = float(PVP_RESPAWN)
+		if int(mp.muertes.get(id, 0)) >= PVP_VIDAS:
+			return
+		b["rev"] -= delta
+		if b["rev"] <= 0.0:
+			b["muerto"] = false
+			b["pos"] = pvp_punto(id)
+			b["hp"] = PVP_HP
+			b["inv"] = 2.0
+			pvp_revivir_bot.rpc(id)
+		return
+	b["inv"] = maxf(float(b["inv"]) - delta, 0.0)
+	var pos: Vector2 = b["pos"]
+	# Si un compañero está derribado, va y lo reanima
+	for otro in mp.caido:
+		if otro != id and pvp_es_equipo(otro, id):
+			var pc = mp_pos_de(otro)
+			if pc.x < -900:
+				continue
+			var dc = pos.distance_to(pc)
+			if dc > 60.0:
+				b["rean"] = 0.0
+				pos += (pc - pos).normalized() * 170.0 * delta
+				b["pos"] = pos
+				mp.pos[id] = pos
+				b["mira"] = (pc - pos).angle()
+			else:
+				b["rean"] = float(b.get("rean", 0.0)) + delta
+				if float(b["rean"]) >= PVP_REANIMAR_T + 0.3:
+					b["rean"] = 0.0
+					pvp_reanimar.rpc(otro)
+			return
+	var objetivo = Vector2.ZERO
+	var mejor = 1e9
+	for otro in mp.nombres:
+		if otro == id or pvp_es_equipo(otro, id) or not mp.vivo.get(otro, true) or mp.caido.has(otro):
+			continue
+		var pp = mp_pos_de(otro)
+		if pp.x < -900:
+			continue
+		var d = pos.distance_to(pp)
+		if d < mejor:
+			mejor = d
+			objetivo = pp
+	if mejor > 1e8:
+		mp.pos[id] = pos
+		return
+	var hacia = (objetivo - pos).normalized()
+	var vel = Vector2.ZERO
+	if mejor > 380.0:
+		vel = hacia
+	elif mejor < 230.0:
+		vel = -hacia
+	b["t_lado"] -= delta
+	if b["t_lado"] <= 0.0:
+		b["t_lado"] = randf_range(1.0, 2.2)
+		b["lado"] = -float(b["lado"])
+	vel += hacia.rotated(PI / 2.0) * float(b["lado"]) * 0.7
+	var nueva = pos + vel.normalized() * 170.0 * delta
+	nueva.x = clampf(nueva.x, 30.0, columnas * tamaño_bloque - 30.0)
+	nueva.y = clampf(nueva.y, 30.0, filas * tamaño_bloque - 30.0)
+	# Si choca con un obstáculo prueba a deslizarse por un solo eje; si tampoco puede, cambia de lado
+	var intentos_mov = [nueva, Vector2(nueva.x, pos.y), Vector2(pos.x, nueva.y)]
+	var movido = false
+	for cand in intentos_mov:
+		var libre = true
+		for r in pvp_obstaculos:
+			if r.grow(26.0).has_point(cand):
+				libre = false
+		if libre:
+			pos = cand
+			movido = true
+			break
+	if not movido:
+		b["t_lado"] = 0.0
+	b["pos"] = pos
+	mp.pos[id] = pos
+	b["mira"] = hacia.angle()
+	b["cd"] -= delta
+	if b["cd"] <= 0.0 and mejor < 650.0:
+		b["cd"] = randf_range(0.7, 1.0)
+		var dir = (objetivo - pos).normalized().rotated(randf_range(-0.12, 0.12))
+		bot_serial += 1
+		var origen = pos + dir * 32.0
+		pvp_crear_bala(id, bot_serial, origen, dir)
+		pvp_disparo_bot.rpc(id, bot_serial, origen, dir)
+
+
+@rpc("authority", "call_remote", "reliable")
+func pvp_disparo_bot(id: int, serial: int, origen: Vector2, dir: Vector2):
+	if mp.get("pvp", false) and mp.en_carrera:
+		pvp_crear_bala(id, serial, origen, dir)
+
+
+@rpc("authority", "call_remote", "reliable")
+func pvp_impacto_bot(victima: int, tirador: int, serial: int, hp: int):
+	if mp.get("pvp", false):
+		pvp_aplicar_impacto(victima, tirador, serial, hp)
+
+
+@rpc("authority", "call_local", "reliable")
+func pvp_revivir_bot(id: int):
+	mp.hp[id] = PVP_HP
+	mp.vivo[id] = true
+	pvp_actualizar_hud()
 
 
 # ==========================================
@@ -3173,6 +4209,7 @@ func mp_empezar(semilla: int, meta: int):
 
 func mp_cuenta_atras():
 	mp_congelado = true
+	bots_iniciar()
 	if jugador:
 		jugador.set_physics_process(false)
 	var lbl = Label.new()
@@ -3222,6 +4259,19 @@ func mp_pos_llegada(id) -> int:
 	return -1
 
 
+# Tu propio nivel y posición no llegan por red (solo los de los demás): se leen directo del juego
+func mp_progreso_de(id) -> int:
+	if id == multiplayer.get_unique_id():
+		return nivel_actual
+	return int(mp.progreso.get(id, 1))
+
+
+func mp_x_de(id) -> float:
+	if id == multiplayer.get_unique_id() and jugador != null:
+		return jugador.position.x
+	return mp.pos[id].x if mp.pos.has(id) else 0.0
+
+
 func mp_comparar(a, b) -> bool:
 	var la = mp_pos_llegada(a)
 	var lb = mp_pos_llegada(b)
@@ -3231,12 +4281,12 @@ func mp_comparar(a, b) -> bool:
 		return true
 	if lb >= 0:
 		return false
-	var pa = mp.progreso.get(a, 1)
-	var pb = mp.progreso.get(b, 1)
+	var pa = mp_progreso_de(a)
+	var pb = mp_progreso_de(b)
 	if pa != pb:
 		return pa > pb
-	var xa = mp.pos[a].x if mp.pos.has(a) else 0.0
-	var xb = mp.pos[b].x if mp.pos.has(b) else 0.0
+	var xa = mp_x_de(a)
+	var xb = mp_x_de(b)
 	if not is_equal_approx(xa, xb):
 		return xa > xb
 	return a < b
@@ -3253,12 +4303,19 @@ func mp_actualizar_hud():
 		return
 	var rk = mp_ranking()
 	mp_lbl_rank.text = "%d/%d" % [rk.find(multiplayer.get_unique_id()) + 1, rk.size()]
+	var estado = []
+	for id in rk:
+		estado.append([id, mp.nombres[id], mp_progreso_de(id), mp_pos_llegada(id)])
+	var firma = str([estado, mp.meta])
+	if mp_filas.get_meta("firma", "") == firma:
+		return
+	mp_filas.set_meta("firma", firma)
 	for h in mp_filas.get_children():
 		h.queue_free()
 	var y = 0
 	for id in rk:
 		var termino = mp_pos_llegada(id) >= 0
-		var nivel = int(mp.progreso.get(id, 1))
+		var nivel = mp_progreso_de(id)
 		var l = Label.new()
 		l.text = str(mp.nombres[id]).left(8) + ("  OK" if termino else "  L%d" % nivel)
 		l.add_theme_font_size_override("font_size", 18)
@@ -3286,12 +4343,27 @@ func mp_enviar_posicion():
 		return
 	mp_tick += 1
 	if mp_tick % 3 == 0:
-		mp_posicion.rpc(nivel_actual, mp_intento, jugador.position)
+		mp_posicion.rpc(nivel_actual, mp_intento, jugador.position, accesorio_activo, mod_activo, mirando.angle())
+	if mp_tick % 10 == 0:
+		mp_actualizar_hud()  # tu puesto y tu nivel se leen de aquí mismo
+	# Respaldo fiable del nivel: al cambiar de nivel y cada ~1 s (la posición va por un canal que puede perder paquetes)
+	if not mp.get("pvp", false) and (nivel_actual != mp_nivel_enviado or mp_tick % 60 == 0):
+		mp_nivel_enviado = nivel_actual
+		mp_nivel.rpc(nivel_actual, mp_intento)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func mp_nivel(nivel: int, intento: int):
+	var id = multiplayer.get_remote_sender_id()
+	mp.progreso[id] = nivel
+	mp.intentos[id] = intento
+	mp_actualizar_hud()
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
-func mp_posicion(nivel: int, intento: int, p: Vector2):
+func mp_posicion(nivel: int, intento: int, p: Vector2, acc: String = "", mod: String = "base", mira: float = 0.0):
 	var id = multiplayer.get_remote_sender_id()
+	mp_guardar_aspecto(id, acc, mod, mira)
 	mp.progreso[id] = nivel
 	mp.intentos[id] = intento
 	mp.pos[id] = p
@@ -3322,8 +4394,8 @@ func mp_fantasma(id) -> Node2D:
 		var color = pvp_color(id) if mp.get("pvp", false) else mp_color(id)
 		g = Node2D.new()
 		var s = Sprite2D.new()
-		s.texture = preload("res://icon.svg")
-		s.scale = Vector2(0.4, 0.4)
+		s.texture = textura_personaje()
+		s.scale = escala_personaje()
 		s.modulate = Color(color, 0.55)
 		g.add_child(s)
 		var n = Label.new()
@@ -3337,6 +4409,69 @@ func mp_fantasma(id) -> Node2D:
 	return g
 
 
+# Lo que se ve de cada jugador: su accesorio, el texture pack de su pistola y hacia dónde apunta
+func mp_guardar_aspecto(id, acc: String, mod: String, mira: float):
+	for clave in ["accesorios", "mods", "miras"]:
+		if not mp.has(clave):
+			mp[clave] = {}
+	mp.accesorios[id] = acc
+	mp.mods[id] = mod
+	mp.miras[id] = mira
+
+
+# Dibuja en el fantasma de otro jugador su accesorio y su pistola (con SU texture pack, aunque tú no lo tengas)
+func mp_poner_accesorio(g: Node2D, id):
+	var acc = str(mp.get("accesorios", {}).get(id, ""))
+	var mod = str(mp.get("mods", {}).get(id, "base"))
+	var firma = acc + "|" + mod
+	if str(g.get_meta("acc", "x")) != firma:
+		g.set_meta("acc", firma)
+		mp_construir_aspecto(g, acc, mod)
+	# La pistola se ve en PVP, y en la carrera solo en los niveles con arma (36 a 40)
+	var arma = g.get_node_or_null("ArmaFantasma")
+	if arma:
+		var nivel_otro = mp_progreso_de(id)
+		arma.visible = mp.get("pvp", false) or (nivel_otro >= nivel_armas and nivel_otro <= nivel_jefe)
+		var mira = float(mp.get("miras", {}).get(id, 0.0))
+		arma.rotation = mira
+		arma.scale.y = -1.0 if cos(mira) < 0.0 else 1.0
+
+
+func mp_construir_aspecto(g: Node2D, acc: String, mod: String):
+	# Se quitan del árbol al instante (con queue_free solo, el nombre seguiría ocupado y el nuevo nodo se renombraría)
+	for nombre in ["Accesorio", "ArmaFantasma"]:
+		var viejo = g.get_node_or_null(nombre)
+		if viejo:
+			g.remove_child(viejo)
+			viejo.queue_free()
+	var arma = Node2D.new()
+	arma.name = "ArmaFantasma"
+	arma.position = Vector2(0, 14 if acc == "pistolas" else 4)
+	arma.z_index = 1
+	construir_arma_en(arma, mod)
+	if acc == "pistolas":
+		var segunda = Node2D.new()
+		segunda.position = Vector2(0, -28)
+		for parte in arma.get_children():
+			segunda.add_child(parte.duplicate())
+		arma.add_child(segunda)
+	g.add_child(arma)
+	if acc == "":
+		return
+	var nodo = Node2D.new()
+	nodo.name = "Accesorio"
+	if acc == "minero":
+		var pico = crear_nodo_pico()
+		pico.position = Vector2(36, 4)
+		pico.rotation_degrees = 25
+		nodo.add_child(pico)
+	elif acc == "mochila":
+		var m = crear_nodo_mochila()
+		m.position = Vector2(-26, 2)
+		nodo.add_child(m)
+	g.add_child(nodo)
+
+
 # Fantasmas: los demás jugadores que están en tu mismo nivel
 func mp_actualizar_fantasmas(delta):
 	var yo = multiplayer.get_unique_id()
@@ -3344,6 +4479,7 @@ func mp_actualizar_fantasmas(delta):
 		if id == yo:
 			continue
 		var g = mp_fantasma(id)
+		mp_poner_accesorio(g, id)
 		# Solo se ve el fantasma si está en tu mismo nivel e intento (el mapa es el mismo). Espectando: solo el que sigues.
 		var visible_ = mp.progreso.get(id, 1) == nivel_actual and int(mp.intentos.get(id, 0)) == mp_intento and mp.pos.has(id) and mp_pos_llegada(id) < 0 and (not mp.espectando or id == mp_seguir)
 		g.visible = visible_
@@ -3404,8 +4540,8 @@ func mp_revisar_fin():
 		pvp_revisar_fin()
 		return
 	for id in mp.nombres:
-		if mp_pos_llegada(id) < 0:
-			return
+		if int(id) > 0 and mp_pos_llegada(id) < 0:
+			return  # (los bots no cuentan: la carrera acaba cuando llegan todos los humanos)
 	mp_terminar_carrera()
 
 
@@ -3597,6 +4733,7 @@ func crear_boton_menu(texto: String) -> Button:
 	boton.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	boton.add_theme_font_size_override("font_size", 40)
 	menu_caja.add_child(boton)
+	configurar_boton_animado(boton)
 	return boton
 
 
@@ -3605,11 +4742,17 @@ func actualizar_velocidad():
 	var tramo_lento_1 = nivel_actual >= nivel_lento_desde and nivel_actual <= nivel_lento_hasta
 	var tramo_lento_2 = nivel_actual >= nivel_lento2_desde and nivel_actual <= nivel_lento2_hasta
 	# En la opción de teléfono también va más lento en los niveles con fuego (31 a 35 y los nuevos 41 a 45)
-	var fuego_en_telefono = dispositivo_actual == "telefono" and nivel_actual >= nivel_fuego and (nivel_actual < nivel_armas or nivel_actual >= nivel_slime2)
+	var fuego_en_telefono = (dispositivo_actual == "telefono" or dispositivo_actual == "laptop") and nivel_actual >= nivel_fuego and (nivel_actual < nivel_armas or nivel_actual >= nivel_slime2)
 	if tramo_lento_1 or tramo_lento_2 or fuego_en_telefono:
 		velocidad_jugador = velocidad_lenta
 	else:
 		velocidad_jugador = velocidad_normal
+	# Pistolas dobles en PVP: te mueves un 15 % más rápido
+	if mp.get("pvp", false) and mp.get("en_carrera", false) and accesorio_activo == "pistolas":
+		velocidad_jugador *= 1.15
+	# Derribado en PVP: te arrastras despacio
+	if mp.get("pvp", false) and pvp_caido:
+		velocidad_jugador *= 0.3
 	if jugador:
 		jugador.set("velocidad", velocidad_jugador)
 
@@ -3623,6 +4766,7 @@ func _elegir_dispositivo(dispositivo: String):
 	boton_pausa.visible = dispositivo == "telefono"
 	dispositivo_actual = dispositivo
 
+	run_limpia = true  # partida nueva: empieza limpia (si cargas una guardada, se lee de ella)
 	# Si hay una partida guardada con este mismo dispositivo, se pregunta si quieres cargarla
 	if existe_partida_guardada(dispositivo):
 		preguntar_cargar_partida()
@@ -3657,6 +4801,18 @@ func _on_cargar_si():
 func iniciar_juego():
 	menu_capa.queue_free()
 	partida_en_curso = true
+	# 1 de cada 100 partidas: puerta dorada arriba del nivel 1 (mod The TRIPLE K)
+	puerta_k_entrando = false
+	puerta_k_activa = (not kkk_desbloqueado) and randi() % 100 == 0 and not mp.get("en_carrera", false) and not mp.get("pvp", false)
+	# Puerta roja (accesorio Mochila): sale cada 1 a 10 partidas, mientras no la hayas encontrado
+	puerta_roja_entrando = false
+	puerta_roja_activa = false
+	if not logro_mochila and not puerta_k_activa and not mp.get("en_carrera", false):
+		partidas_para_roja -= 1
+		if partidas_para_roja <= 0:
+			puerta_roja_activa = true
+			partidas_para_roja = randi_range(1, 10)
+		guardar_logros()
 	# Regeneramos el nivel para que ya use el mod elegido (y el nivel cargado)
 	generar_mapa_procedural()
 	get_tree().paused = false
@@ -3705,6 +4861,8 @@ func actualizar_corazones():
 func _physics_process(delta):
 	if mp.get("en_carrera", false):
 		mp_enviar_posicion()
+		if mp.get("host", false):
+			bots_procesar(delta)
 		if mp.get("pvp", false):
 			pvp_procesar(delta)
 			return
@@ -3715,7 +4873,7 @@ func _physics_process(delta):
 		procesar_slime(delta)
 
 	# Niveles nuevos 41 a 45: romper paredes cuando el slime ya se gastó
-	if nivel_actual >= nivel_slime2:
+	if nivel_actual >= nivel_slime2 or accesorio_activo == "minero":
 		procesar_romper(delta)
 
 	# Niveles 36 a 40: pistola, dash y jefe
@@ -3761,6 +4919,7 @@ func _physics_process(delta):
 
 
 func recibir_dano():
+	run_limpia = false  # cualquier daño arruina el premio de las pistolas dobles
 	# Sticky situation: cualquier daño en los niveles con slimes reinicia la racha
 	if en_nivel_con_slimes():
 		racha_slime = 0
@@ -3873,9 +5032,13 @@ func generar_mapa_procedural():
 		pasa.queue_free()
 	for flecha in get_tree().get_nodes_in_group("flechas"):
 		flecha.queue_free()
+	for k in get_tree().get_nodes_in_group("kkk"):
+		k.queue_free()
 	reiniciar_slime()
 	reiniciar_armas()
 	hay_secreto = false
+	spawn_libre = Vector2.ZERO
+	picados_nivel = 0
 
 	# Nuevo nivel / reaparición: sin invencibilidad pendiente y daño activado de nuevo
 	var venia_de_muerte = reiniciando
@@ -3926,17 +5089,22 @@ func generar_mapa_procedural():
 	# NIVELES 26 A 35: mapa especial con slimes y bloques fantasma
 	texto_tutorial.visible = false
 	puerta.visible = true
+	puerta.set_deferred("monitoring", true)
 	tutorial_dash_activo = false
 	# (los niveles 36 a 39 usan el generador normal de bloques rojos; el 40 es el jefe)
 	if nivel_actual >= nivel_slime and nivel_actual < nivel_armas:
-		generar_nivel_slime()
+		if nivel_actual == nivel_slime:
+			generar_nivel_slime()  # el 26 es el tutorial y siempre es igual
+		else:
+			puerta.position = Vector2((columnas - 1) * tamaño_bloque, 5 * tamaño_bloque)
+			generar_nivel_slime_libre()  # del 27 al 35: slimes que disparan hacia los 4 lados
 		terminar_generacion()
 		return
 	# NIVELES NUEVOS 41 A 45: slimes de 1 solo uso, oscuridad y fuego
 	if nivel_actual >= nivel_slime2:
 		# La puerta vuelve a su sitio (en el nivel 40 se movió a donde murió el jefe)
 		puerta.position = Vector2((columnas - 1) * tamaño_bloque, 5 * tamaño_bloque)
-		generar_nivel_slime()
+		generar_nivel_slime_libre()
 		terminar_generacion()
 		return
 	if nivel_actual == 39:
@@ -4117,11 +5285,17 @@ func actualizar_pico():
 		return
 	if pico:
 		return
-	pico = Node2D.new()
+	pico = crear_nodo_pico()
 	pico.name = "Pico"
 	pico.position = Vector2(36, 4)
 	pico.rotation_degrees = 25
 	pico.z_index = 2
+	jugador.add_child(pico)
+
+
+# El dibujo del pico (lo usan tu personaje y los fantasmas de los demás jugadores)
+func crear_nodo_pico() -> Node2D:
+	var pico = Node2D.new()
 	var mango = Polygon2D.new()
 	mango.polygon = PackedVector2Array([Vector2(-3, -16), Vector2(3, -16), Vector2(3, 24), Vector2(-3, 24)])
 	mango.color = Color(0.55, 0.35, 0.15)
@@ -4132,7 +5306,7 @@ func actualizar_pico():
 		Vector2(15, -8), Vector2(9, -13), Vector2(0, -15), Vector2(-9, -13), Vector2(-15, -8)])
 	cabeza.color = Color(0.75, 0.8, 0.85)
 	pico.add_child(cabeza)
-	jugador.add_child(pico)
+	return pico
 
 
 # El pico da un golpe cuando rompes un bloque
@@ -4147,12 +5321,261 @@ func animar_pico():
 	tw.tween_property(pico, "rotation_degrees", 25.0, 0.18)
 
 
+# Puerta dorada del nivel 1: solo aparece la puerta dorada arriba (acostada) y la azul desaparece; lo demás es normal
+func preparar_puerta_k():
+	if nivel_actual != 1 or not puerta_k_activa:
+		return
+	# Un camino libre: la fila de arriba y la columna de salida quedan sin paredes
+	var col = randi_range(5, columnas - 4)
+	for pared in get_tree().get_nodes_in_group("paredes"):
+		var celda = Vector2i(floori((pared.position.x + 1.0) / tamaño_bloque), floori((pared.position.y + 1.0) / tamaño_bloque))
+		if celda.y == 0 or (celda.x == 1 and celda.y <= 5) or (celda.x == col and celda.y <= 1):
+			pared.queue_free()
+	# La puerta dorada, pegada al techo
+	var pk = Area2D.new()
+	pk.add_to_group("kkk")
+	var gr = ColorRect.new()
+	gr.size = Vector2(64, 32)  # como la puerta azul (32x64) pero acostada
+	gr.color = Color(1, 0.84, 0)
+	pk.add_child(gr)
+	var cs = CollisionShape2D.new()
+	var forma = RectangleShape2D.new()
+	forma.size = Vector2(64, 32)
+	cs.shape = forma
+	cs.position = Vector2(32, 16)
+	pk.add_child(cs)
+	pk.position = Vector2(col * tamaño_bloque, 0)
+	pk.body_entered.connect(_on_puerta_k_tocada)
+	add_child(pk)
+	# Con la dorada, la puerta azul no está
+	puerta.visible = false
+	puerta.set_deferred("monitoring", false)
+
+
+# Mod The TRIPLE K: el fondo de Godot se cambia por un fondo gris con K en triángulos
+func actualizar_aspecto_k():
+	for n in get_tree().get_nodes_in_group("fondo_k_mod"):
+		n.queue_free()
+	var es_k = mod_activo == "kkk"
+	if not es_k:
+		return
+	var fondo = Node2D.new()
+	fondo.add_to_group("fondo_k_mod")
+	fondo.z_index = -30
+	add_child(fondo)
+	var gris = ColorRect.new()
+	gris.color = Color(0.5, 0.5, 0.5)
+	gris.size = Vector2(columnas * tamaño_bloque, filas * tamaño_bloque)
+	fondo.add_child(gris)
+	for cy in range(5):
+		for cx in range(6):
+			var ox = cx * 192 + 96
+			var oy = cy * 128 + 12
+			for off in [Vector2(0, 0), Vector2(-28, 48), Vector2(28, 48)]:
+				var l = Label.new()
+				l.text = "K"
+				l.add_theme_font_size_override("font_size", 44)
+				l.modulate = Color(0.3, 0.3, 0.3)
+				l.position = Vector2(ox + off.x - 16, oy + off.y)
+				fondo.add_child(l)
+
+
+# Puerta roja del nivel 1: acostada abajo; la azul desaparece. Al entrar desbloqueas el accesorio Mochila
+func preparar_puerta_roja():
+	if nivel_actual != 1 or not puerta_roja_activa:
+		return
+	var col = randi_range(5, columnas - 4)
+	for pared in get_tree().get_nodes_in_group("paredes"):
+		var celda = Vector2i(floori((pared.position.x + 1.0) / tamaño_bloque), floori((pared.position.y + 1.0) / tamaño_bloque))
+		if celda.y == filas - 1 or (celda.x == 1 and celda.y >= 5) or (celda.x == col and celda.y >= filas - 2):
+			pared.queue_free()
+	var pr = Area2D.new()
+	pr.add_to_group("kkk")
+	var gr = ColorRect.new()
+	gr.size = Vector2(64, 32)
+	gr.color = Color(0.85, 0.1, 0.1)
+	pr.add_child(gr)
+	var cs = CollisionShape2D.new()
+	var forma = RectangleShape2D.new()
+	forma.size = Vector2(64, 32)
+	cs.shape = forma
+	cs.position = Vector2(32, 16)
+	pr.add_child(cs)
+	pr.position = Vector2(col * tamaño_bloque, filas * tamaño_bloque - 32)
+	pr.body_entered.connect(_on_puerta_roja_tocada)
+	add_child(pr)
+	puerta.visible = false
+	puerta.set_deferred("monitoring", false)
+
+
+func _on_puerta_roja_tocada(body):
+	if body != jugador or puerta_roja_entrando:
+		return
+	puerta_roja_entrando = true
+	puerta_roja_activa = false
+	logro_mochila = true
+	guardar_logros()
+	Engine.set_meta("mochila_secreto", true)
+	_volver_al_menu.call_deferred()
+
+
+# Mochila: se dibuja pegada al personaje y a los fantasmas que la llevan
+func crear_nodo_mochila() -> Node2D:
+	var m = Node2D.new()
+	var cuerpo = Polygon2D.new()
+	cuerpo.polygon = PackedVector2Array([Vector2(-8, -13), Vector2(8, -13), Vector2(8, 13), Vector2(-8, 13)])
+	cuerpo.color = Color(0.55, 0.3, 0.12)
+	m.add_child(cuerpo)
+	var bolsillo = Polygon2D.new()
+	bolsillo.polygon = PackedVector2Array([Vector2(-6, 2), Vector2(6, 2), Vector2(6, 11), Vector2(-6, 11)])
+	bolsillo.color = Color(0.35, 0.18, 0.07)
+	m.add_child(bolsillo)
+	return m
+
+
+func actualizar_mochila_visual():
+	if jugador == null:
+		return
+	var m = jugador.get_node_or_null("Mochila")
+	if accesorio_activo != "mochila":
+		if m:
+			jugador.remove_child(m)
+			m.queue_free()
+		return
+	if m:
+		return
+	m = crear_nodo_mochila()
+	m.name = "Mochila"
+	m.position = Vector2(-33, 2)
+	m.z_index = 2
+	jugador.add_child(m)
+
+
+# Sándwich (con la mochila, cada 20 niveles): 4 s de invencibilidad y +1 corazón. Tecla Q o botón S
+func actualizar_sandwich_hud():
+	var tiene = accesorio_activo == "mochila" and sandwiches > 0
+	if texto_sandwich:
+		texto_sandwich.visible = tiene
+		texto_sandwich.text = t("sandwich_hud") % sandwiches
+	if boton_sandwich:
+		boton_sandwich.visible = accesorio_activo == "mochila" and dispositivo_actual == "telefono"
+
+
+# Mochila (tecla E o botón E): aquí están tus objetos
+func alternar_mochila():
+	if mochila_capa != null:
+		cerrar_mochila()
+		return
+	if accesorio_activo != "mochila" or not partida_en_curso or jugador == null or mp.get("activo", false):
+		return
+	if get_tree().paused or pausa_capa != null:
+		return
+	get_tree().paused = true
+	mochila_capa = CanvasLayer.new()
+	mochila_capa.layer = 106
+	mochila_capa.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(mochila_capa)
+	var fondo = ColorRect.new()
+	fondo.color = Color(0, 0, 0, 0.78)
+	fondo.mouse_filter = Control.MOUSE_FILTER_STOP
+	mochila_capa.add_child(fondo)
+	fondo.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var centro = CenterContainer.new()
+	mochila_capa.add_child(centro)
+	centro.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var caja = VBoxContainer.new()
+	caja.add_theme_constant_override("separation", 16)
+	caja.custom_minimum_size = Vector2(640, 0)
+	centro.add_child(caja)
+	nube_etiqueta(caja, t("mochila_title"), 48, Color(0.85, 0.55, 0.25))
+	if not mochila_linterna and sandwiches <= 0:
+		nube_etiqueta(caja, t("mochila_vacia"), 26, Color(0.6, 0.6, 0.6))
+	if mochila_linterna:
+		mochila_fila(caja, Vector2(20, 28), t("mochila_linterna_n"), t("mochila_linterna_d"), false)
+	if sandwiches > 0:
+		# El sándwich usa la textura de la linterna al doble de tamaño
+		mochila_fila(caja, Vector2(40, 56), t("sandwich_n") + " x" + str(sandwiches), t("sandwich_d"), true)
+	var cerrar = crear_boton_en(caja, t("mochila_cerrar"), 240, 60, 30)
+	cerrar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	cerrar.pressed.connect(cerrar_mochila)
+	cerrar.grab_focus.call_deferred()
+
+
+func mochila_fila(caja: VBoxContainer, tam_icono: Vector2, nombre: String, desc: String, comible: bool):
+	var fila = HBoxContainer.new()
+	fila.alignment = BoxContainer.ALIGNMENT_CENTER
+	fila.add_theme_constant_override("separation", 20)
+	caja.add_child(fila)
+	var marco = Control.new()
+	marco.custom_minimum_size = Vector2(70, 70)
+	fila.add_child(marco)
+	var icono = ColorRect.new()  # la textura de la linterna
+	icono.size = tam_icono
+	icono.position = Vector2(35, 35) - tam_icono / 2.0
+	icono.color = Color(1, 0.95, 0.4)
+	marco.add_child(icono)
+	var textos = VBoxContainer.new()
+	textos.custom_minimum_size = Vector2(340, 0)
+	fila.add_child(textos)
+	var n = Label.new()
+	n.text = nombre
+	n.add_theme_font_size_override("font_size", 28)
+	textos.add_child(n)
+	var d = Label.new()
+	d.text = desc
+	d.add_theme_font_size_override("font_size", 16)
+	d.modulate = Color(0.7, 0.7, 0.7)
+	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	textos.add_child(d)
+	if comible:
+		var comer = crear_boton_en(fila, t("sandwich_comer"), 150, 54, 24)
+		comer.pressed.connect(_comer_desde_mochila)
+
+
+func _comer_desde_mochila():
+	cerrar_mochila()
+	usar_sandwich()
+
+
+func cerrar_mochila():
+	if mochila_capa != null:
+		mochila_capa.queue_free()
+		mochila_capa = null
+		get_tree().paused = false
+
+
+func usar_sandwich():
+	if accesorio_activo != "mochila" or sandwiches <= 0 or jugador == null or reiniciando or mp.get("pvp", false):
+		return
+	sandwiches -= 1
+	if nivel_actual >= nivel_corazones and corazones < corazones_max:
+		corazones += 1
+		actualizar_corazones()
+	tiempo_invulnerable = 4.0
+	texto_invencible.visible = true
+	actualizar_sandwich_hud()
+	mostrar_mensaje(t("sandwich_used"), Color(1, 0.8, 0.4), 330)
+
+
+func _on_puerta_k_tocada(body):
+	if body != jugador or puerta_k_entrando:
+		return
+	puerta_k_entrando = true
+	puerta_k_activa = false
+	kkk_desbloqueado = true
+	guardar_logros()
+	Engine.set_meta("kkk_secreto", true)  # sobrevive al reinicio de la escena: el menú muestra la pantalla secreta
+	_volver_al_menu.call_deferred()
+
+
 func terminar_generacion():
 	if mp.get("en_carrera", false):
 		randomize()
 	# Reposicionamos al jugador
 	if jugador:
 		jugador.position = Vector2(96, 5 * tamaño_bloque + 32)
+		if spawn_libre != Vector2.ZERO:
+			jugador.position = spawn_libre
 	else:
 		crear_jugador_auxiliar()
 	actualizar_pico()
@@ -4167,6 +5590,11 @@ func terminar_generacion():
 	tiene_dash = nivel_actual >= nivel_dash
 	actualizar_arma_visual()
 	actualizar_botones_accion()
+	preparar_puerta_k()
+	preparar_puerta_roja()
+	actualizar_aspecto_k()
+	actualizar_mochila_visual()
+	actualizar_sandwich_hud()
 	var es_tel = dispositivo_actual == "telefono"
 	if nivel_actual == nivel_armas:
 		mostrar_mensaje.call_deferred(t("gun_msg") % ("F" if es_tel else t("click")), Color(1, 0.84, 0), 330)
@@ -4324,6 +5752,383 @@ func generar_nivel_slime():
 		crear_linterna(Vector2i(1, 3))
 
 
+# ==========================================
+# NIVELES 41 A 45: SLIMES QUE DISPARAN HACIA LOS 4 LADOS
+# ==========================================
+# El mapa se corta en salas con muros rectos (verticales u horizontales). Cada sala tiene su slime
+# pegado al lado contrario del muro y un bloque fantasma en el muro, en línea con el slime.
+# Así hay disparos hacia la derecha, la izquierda, arriba y abajo. El inicio, la linterna y la
+# puerta cambian de lugar en cada intento. Todo se comprueba con un buscador de caminos:
+# siempre se puede llegar del aterrizaje al siguiente slime, y de la última sala a la puerta.
+const DIRS4 = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+
+
+func _slf_camino(desde: Vector2i, hasta: Vector2i, bloq: Dictionary) -> bool:
+	if bloq.has(desde) or bloq.has(hasta):
+		return false
+	var visto = {}
+	visto[desde] = true
+	var cola = [desde]
+	while not cola.is_empty():
+		var c: Vector2i = cola.pop_front()
+		if c == hasta:
+			return true
+		for d in DIRS4:
+			var nx: Vector2i = c + d
+			if nx.x < 0 or nx.y < 0 or nx.x >= columnas or nx.y >= filas:
+				continue
+			if visto.has(nx) or bloq.has(nx):
+				continue
+			visto[nx] = true
+			cola.append(nx)
+	return false
+
+
+func _slf_pares_ok(pares: Array, bloq: Dictionary) -> bool:
+	for par in pares:
+		if not _slf_camino(par[0], par[1], bloq):
+			return false
+	return true
+
+
+# Busca un camino de n saltos entre regiones (cada salto = un slime + un bloque fantasma)
+func _slf_ruta(aristas: Dictionary, actual: int, destino: int, restante: int, visitadas: Dictionary, ruta: Array) -> bool:
+	if restante == 0:
+		return actual == destino
+	if actual == destino:
+		return false
+	var lista = aristas.get(actual, []).duplicate()
+	lista.shuffle()
+	for e in lista:
+		if visitadas.has(e.b):
+			continue
+		visitadas[e.b] = true
+		ruta.append(e)
+		if _slf_ruta(aristas, e.b, destino, restante - 1, visitadas, ruta):
+			return true
+		ruta.pop_back()
+		visitadas.erase(e.b)
+	return false
+
+
+# Parte el mapa en regiones con muros rectos (verticales y horizontales) y busca un camino de
+# slimes desde el inicio (1, 5) hasta la puerta (última columna, fila 5). Cada salto del camino
+# puede ir hacia cualquier lado: derecha, izquierda, arriba o abajo. Devuelve {} si no sirvió.
+func _slf_plan(n: int) -> Dictionary:
+	# 1) Cortes: cada muro cruza todo el rectángulo que parte, y deja lados de al menos 3 celdas
+	var rects = [{"x0": 0, "x1": columnas - 1, "y0": 0, "y1": filas - 1}]
+	var cortes = []
+	var objetivo = n + randi_range(2, 4)
+	var seguridad = 0
+	while rects.size() < objetivo and seguridad < 80:
+		seguridad += 1
+		var posibles = []
+		for i in range(rects.size()):
+			var rr = rects[i]
+			if rr.x1 - rr.x0 + 1 >= 7 or rr.y1 - rr.y0 + 1 >= 7:
+				posibles.append(i)
+		if posibles.is_empty():
+			break
+		var idx: int = posibles[randi() % posibles.size()]
+		var r: Dictionary = rects[idx]
+		var ancho = r.x1 - r.x0 + 1
+		var alto = r.y1 - r.y0 + 1
+		var vertical = ancho >= 7 and (alto < 7 or randf() < float(ancho) / float(ancho + alto))
+		if vertical:
+			var c = randi_range(r.x0 + 3, r.x1 - 3)
+			rects[idx] = {"x0": r.x0, "x1": c - 1, "y0": r.y0, "y1": r.y1}
+			rects.append({"x0": c + 1, "x1": r.x1, "y0": r.y0, "y1": r.y1})
+			cortes.append({"vertical": true, "pos": c, "a": r.y0, "b": r.y1})
+		else:
+			var c = randi_range(r.y0 + 3, r.y1 - 3)
+			rects[idx] = {"x0": r.x0, "x1": r.x1, "y0": r.y0, "y1": c - 1}
+			rects.append({"x0": r.x0, "x1": r.x1, "y0": c + 1, "y1": r.y1})
+			cortes.append({"vertical": false, "pos": c, "a": r.x0, "b": r.x1})
+
+	# 2) Etiquetas: región de cada celda libre y corte de cada celda de muro
+	var reg = {}
+	for i in range(rects.size()):
+		var rr = rects[i]
+		for x in range(rr.x0, rr.x1 + 1):
+			for y in range(rr.y0, rr.y1 + 1):
+				reg[Vector2i(x, y)] = i
+	var muro_de = {}
+	for ci in range(cortes.size()):
+		var co = cortes[ci]
+		for t in range(co.a, co.b + 1):
+			var cell = Vector2i(co.pos, t) if co.vertical else Vector2i(t, co.pos)
+			muro_de[cell] = ci
+			reg.erase(cell)
+	var celda_ini = Vector2i(1, 5)
+	var celda_fin = Vector2i(columnas - 1, 5)
+	if not reg.has(celda_ini) or not reg.has(celda_fin):
+		return {}
+	var r_ini: int = reg[celda_ini]
+	var r_fin: int = reg[celda_fin]
+	if r_ini == r_fin:
+		return {}
+
+	# 3) Pasos posibles entre regiones vecinas: se cruza un muro por una celda con región a cada lado
+	var aristas = {}
+	for cell in muro_de:
+		var co2 = cortes[muro_de[cell]]
+		var pares_v = []
+		if co2.vertical:
+			pares_v = [[cell + Vector2i(-1, 0), cell + Vector2i(1, 0), Vector2i(1, 0)]]
+		else:
+			pares_v = [[cell + Vector2i(0, -1), cell + Vector2i(0, 1), Vector2i(0, 1)]]
+		var p0 = pares_v[0]
+		if not (reg.has(p0[0]) and reg.has(p0[1])):
+			continue
+		for sentido in [1, -1]:
+			var desde: Vector2i = p0[0] if sentido == 1 else p0[1]
+			var dir: Vector2i = p0[2] * sentido
+			var a: int = reg[desde]
+			var b: int = reg[desde + dir * 2]
+			# celdas de la región A en línea recta detrás del muro
+			var largo = 0
+			var q = cell - dir
+			while reg.get(q, -1) == a:
+				largo += 1
+				q -= dir
+			if largo < 2:
+				continue
+			if not aristas.has(a):
+				aristas[a] = []
+			var encontrada = false
+			for e in aristas[a]:
+				if e.b == b and e.d == dir:
+					e.celdas.append({"c": cell, "largo": largo})
+					encontrada = true
+			if not encontrada:
+				aristas[a].append({"b": b, "d": dir, "celdas": [{"c": cell, "largo": largo}]})
+
+	# 4) Camino de n saltos de la región del inicio a la de la puerta, con direcciones variadas
+	var ruta = []
+	var visitadas = {}
+	visitadas[r_ini] = true
+	if not _slf_ruta(aristas, r_ini, r_fin, n, visitadas, ruta):
+		return {}
+	var dirs_distintas = {}
+	for e in ruta:
+		dirs_distintas[e.d] = true
+	if dirs_distintas.size() < mini(3, n):
+		return {}
+
+	# 5) Un slime y un fantasma por salto
+	var salas = []
+	var usadas = {}
+	for k in range(ruta.size()):
+		var e = ruta[k]
+		var ch = e.celdas[randi() % e.celdas.size()]
+		var d: Vector2i = e.d
+		var horiz = d.x != 0
+		var pool = [1, 2, 3, 4, 5, 7, 8, 10] if horiz else [1, 2, 3, 4, 5]
+		var validos = []
+		for gg in pool:
+			if gg <= ch.largo - 1:
+				validos.append(gg)
+		if validos.is_empty():
+			return {}
+		var hueco: int = validos[randi() % validos.size()]
+		var s: Vector2i = ch.c - d * (hueco + 1)
+		if s == celda_ini or s == celda_fin or usadas.has(s):
+			return {}
+		usadas[s] = true
+		var fuego = []
+		if nivel_actual >= nivel_fuego:
+			for i in range(3, hueco + 1):
+				fuego.append(s + d * i)
+		salas.append({"s": s, "d": d, "gh": ch.c, "hueco": hueco, "fuego": fuego,
+			"entrada": ch.c + d, "id": k, "sp": int(muro_de[ch.c])})
+
+	# Celdas sólidas (muros sin los fantasmas + slimes) para saber hasta dónde llega cada vuelo
+	var fantasmas = {}
+	for sa in salas:
+		fantasmas[sa.gh] = true
+	var paredes = []
+	var solidas = {}
+	for cell in muro_de:
+		if not fantasmas.has(cell):
+			paredes.append({"c": cell, "sp": int(muro_de[cell])})
+			solidas[cell] = true
+	for sa in salas:
+		solidas[sa.s] = true
+	var fuegos = {}
+	for sa in salas:
+		for c in sa.fuego:
+			fuegos[c] = true
+	var lineas = {}
+	for sa in salas:
+		var c: Vector2i = sa.entrada
+		var linea = []
+		while c.x >= 0 and c.y >= 0 and c.x < columnas and c.y < filas and not solidas.has(c):
+			linea.append(c)
+			lineas[c] = true
+			c += sa.d
+		sa["linea"] = linea
+		if linea.is_empty():
+			return {}
+	for c in fuegos:
+		if lineas.has(c) or solidas.has(c):
+			return {}  # no puedes aterrizar sobre fuego
+
+	# Celdas de las regiones por donde pasa el camino (ahí van los bloques sueltos)
+	var en_ruta = {}
+	var regiones_ruta = {}
+	regiones_ruta[r_ini] = true
+	for e in ruta:
+		regiones_ruta[e.b] = true
+	for cell in reg:
+		if regiones_ruta.has(reg[cell]):
+			en_ruta[cell] = true
+	return {"salas": salas, "solidas": solidas, "fuegos": fuegos, "lineas": lineas,
+		"paredes": paredes, "sala0": rects[r_ini], "ult": salas[salas.size() - 1], "en_ruta": en_ruta}
+
+
+func generar_nivel_slime_libre():
+	puertas_nivel = []
+	var n = {27: 2, 28: 3, 29: 4, 30: 4, 31: 2, 32: 2, 33: 2, 34: 2, 35: 2, 41: 2, 42: 3, 43: 3, 44: 4, 45: 4}.get(nivel_actual, 3)
+	for intento in range(400):
+		var plan = _slf_plan(n)
+		if plan.is_empty():
+			continue
+		if _slf_construir(plan):
+			return
+	generar_nivel_slime()  # (casi imposible) si nada sirvió, el generador clásico
+
+
+func _slf_construir(plan: Dictionary) -> bool:
+	var salas: Array = plan.salas
+	var sala0: Dictionary = plan.sala0
+	var s0: Vector2i = salas[0].s
+	var stand0: Vector2i = s0 + salas[0].d
+
+	# Celdas bloqueadas (muros, slimes, fuego) y celdas que nunca se decoran
+	var bloq = {}
+	for c in plan.solidas:
+		bloq[c] = true
+	for sa in salas:
+		bloq[sa.gh] = true  # el fantasma es sólido si no vuelas
+	for c in plan.fuegos:
+		bloq[c] = true
+	var reservadas = {}
+	for c in plan.lineas:
+		reservadas[c] = true
+	for sa in salas:
+		reservadas[sa.s + sa.d] = true
+		reservadas[sa.entrada] = true
+		reservadas[sa.s] = true
+		var c: Vector2i = sa.s
+		while c != sa.gh:
+			reservadas[c] = true
+			c += sa.d
+
+	# Inicio y linterna dentro de la sala 0
+	var cand = []
+	for x in range(sala0.x0, sala0.x1 + 1):
+		for y in range(sala0.y0, sala0.y1 + 1):
+			var c = Vector2i(x, y)
+			if not bloq.has(c) and not reservadas.has(c):
+				cand.append(c)
+	if cand.size() < 3:
+		return false
+	cand.shuffle()
+	var spawn = Vector2i(1, 5)  # el inicio de siempre
+	if bloq.has(spawn):
+		return false
+	var linterna: Vector2i = Vector2i(-1, -1)
+	var oscuro = nivel_actual >= nivel_slime2  # solo los niveles 41 a 45 tienen linterna
+	for c in cand:
+		if oscuro and c != spawn and absi(c.x - spawn.x) + absi(c.y - spawn.y) >= 3:
+			linterna = c
+			break
+	if linterna.x < 0 and oscuro:
+		for c in cand:
+			if c != spawn:
+				linterna = c
+				break
+	reservadas[spawn] = true
+	if oscuro:
+		reservadas[linterna] = true
+
+	# Puerta: siempre en su sitio de siempre (última columna, fila 5)
+	var entrada_ult: Vector2i = plan.ult.entrada
+	var celda_puerta = Vector2i(columnas - 1, 5)
+	if bloq.has(celda_puerta):
+		return false
+	reservadas[celda_puerta] = true
+
+	# Caminos que siempre deben existir
+	var pares = [[spawn, stand0]]
+	if oscuro:
+		pares.append([spawn, linterna])
+	for k in range(1, salas.size()):
+		pares.append([salas[k - 1].entrada, salas[k].s + salas[k].d])
+	pares.append([entrada_ult, celda_puerta])
+	if not _slf_pares_ok(pares, bloq):
+		return false
+
+	# Fuego suelto y terreno variado (cada pieza se acepta solo si sigue habiendo camino)
+	var libres = []
+	for c in plan.en_ruta:
+		if not bloq.has(c) and not reservadas.has(c):
+			libres.append(c)
+	libres.shuffle()
+	var rojos = []
+	var terreno = []
+	var max_rojos = maxi(0, mini((nivel_actual - 27) * 2, 12))
+	var max_terreno = randi_range(10, 18) if oscuro else 0
+	for c in libres:
+		if rojos.size() >= max_rojos:
+			break
+		bloq[c] = true
+		if _slf_pares_ok(pares, bloq):
+			rojos.append(c)
+		else:
+			bloq.erase(c)
+	for c in libres:
+		if terreno.size() >= max_terreno:
+			break
+		if bloq.has(c):
+			continue
+		bloq[c] = true
+		if _slf_pares_ok(pares, bloq):
+			terreno.append(c)
+		else:
+			bloq.erase(c)
+
+	# Todo validado: ahora sí se crean los bloques
+	for w in plan.paredes:
+		var pared = colocar_pared(w.c.x, w.c.y)
+		pared.set_meta("sid", int(w.sp))
+	for sa in salas:
+		crear_bloque_pasa(sa.gh.x, sa.gh.y)
+		var slime = crear_slime(sa.s.x, sa.s.y)
+		slime.set_meta("sid", int(sa.sp))
+		for c in sa.fuego:
+			colocar_bloque_rojo(c.x, c.y)
+	for c in rojos:
+		colocar_bloque_rojo(c.x, c.y)
+	for c in terreno:
+		var bloque = colocar_pared(c.x, c.y)
+		bloque.set_meta("terreno", true)
+		bloque.modulate = Color(0.8, 0.8, 0.9)
+
+	if oscuro:
+		crear_linterna(linterna)
+	puerta.position = Vector2(celda_puerta.x * tamaño_bloque, celda_puerta.y * tamaño_bloque)
+	spawn_libre = Vector2((spawn.x + 0.5) * tamaño_bloque, (spawn.y + 0.5) * tamaño_bloque)
+
+	if nivel_actual == nivel_slime2:
+		# Primer nivel nuevo: avisa que el slime es de 1 uso y cómo romper el muro si fallas
+		texto_tutorial.position = Vector2(200, 85)
+		texto_tutorial.modulate = Color(1, 1, 0.5)
+		texto_tutorial.text = t("tut_new")
+		texto_tutorial.visible = true
+	return true
+
+
 func agregar_modelo_slime(padre: Node, tam: Vector2, color_cuerpo: Color):
 	# Modelo reutilizado para slimes normales, bloques del mod y proyectiles ILS.
 	var cuerpo = ColorRect.new()
@@ -4368,10 +6173,12 @@ func color_slime() -> Color:
 			return Color(0.12, 0.72, 0.18)    # verde slime brillante
 		"ilb":
 			return Color(0.7, 0.45, 1.0)    # violeta
+		"kkk":
+			return Color(0.02, 0.02, 0.02)  # negro (con detalles blancos)
 	return Color(0.25, 0.85, 0.3)           # verde slime
 
 
-func crear_slime(cx: int, cy: int):
+func crear_slime(cx: int, cy: int) -> Node:
 	var cuerpo = StaticBody2D.new()
 	cuerpo.add_to_group("slimes")
 	cuerpo.position = Vector2(cx * tamaño_bloque, cy * tamaño_bloque)
@@ -4406,6 +6213,7 @@ func crear_slime(cx: int, cy: int):
 	colision.position = Vector2(tamaño_bloque / 2, tamaño_bloque / 2)
 	cuerpo.add_child(colision)
 	add_child(cuerpo)
+	return cuerpo
 
 
 # Bloque fantasma: sólido, pero solo se atraviesa mientras sales disparado por un slime
@@ -4470,6 +6278,8 @@ func color_fuego() -> Color:
 			return Color(0.2, 0.5, 0.75)
 		"ils":
 			return Color(0.9, 0.06, 0.08) # disparos rojos para ILS
+		"kkk":
+			return Color(1, 1, 1)  # los malos son blancos
 	return Color(0.9, 0.05, 0.05)
 
 
@@ -4498,8 +6308,25 @@ func construir_arma():
 	for parte in arma_nodo.get_children():
 		arma_nodo.remove_child(parte)
 		parte.queue_free()
+	construir_arma_en(arma_nodo, mod_activo)
 
-	match mod_activo:
+	# Accesorio Pistolas dobles: una segunda pistola igual, pegada a la primera
+	arma_nodo.position = Vector2(0, 4)
+	if accesorio_activo == "pistolas":
+		arma_nodo.position = Vector2(0, 14)  # una pistola en cada lado del personaje (no una sobre otra)
+		var segunda = Node2D.new()
+		segunda.name = "Arma2"
+		segunda.position = Vector2(0, -28)
+		for parte in arma_nodo.get_children():
+			segunda.add_child(parte.duplicate())
+		arma_nodo.add_child(segunda)
+
+
+# Dibuja la pistola de un texture pack dentro de `nodo` (la usan tu personaje y los fantasmas de los demás)
+var arma_destino: Node2D
+func construir_arma_en(nodo: Node2D, mod: String):
+	arma_destino = nodo
+	match mod:
 		"ilp":
 			# Pistola rosa: cañón corto y gordito, punta morada y carita :3
 			parte_arma(12, -8, 24, 12, Color(1, 0.55, 0.75))
@@ -4511,7 +6338,7 @@ func construir_arma():
 			cara.add_theme_font_size_override("font_size", 11)
 			cara.add_theme_color_override("font_color", Color(0.3, 0.05, 0.2))
 			cara.position = Vector2(15, -10)
-			arma_nodo.add_child(cara)
+			nodo.add_child(cara)
 		"ily":
 			# Pistola amarilla: cuerpo grueso con rayas y punta naranja
 			parte_arma(12, -8, 28, 12, Color(0.93, 0.85, 0.5))
@@ -4554,7 +6381,7 @@ func parte_arma(x: float, y: float, ancho: float, alto: float, color: Color):
 	pieza.size = Vector2(ancho, alto)
 	pieza.color = color
 	pieza.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	arma_nodo.add_child(pieza)
+	arma_destino.add_child(pieza)
 
 
 func actualizar_arma_visual():
@@ -4571,6 +6398,9 @@ func crear_botones_accion():
 	boton_dash = crear_boton_accion("D", Vector2(145, 585), intentar_dash, _sin_accion)
 	# Z arriba a la izquierda (junto al nivel): abre la consola en el APK / teléfono
 	boton_z = crear_boton_accion("Z", Vector2(250, 50), abrir_consola, _sin_accion)
+	# S: comer sándwich (solo con la mochila y si tienes alguno)
+	boton_sandwich = crear_boton_accion("E", Vector2(235, 585), alternar_mochila, _sin_accion)
+	boton_sandwich.visible = false
 
 
 func _fuego_pulsado():
@@ -4677,7 +6507,7 @@ func reiniciar_armas():
 		jefe_barra.visible = false
 		jefe_nombre.visible = false
 	if sprite_jugador:
-		sprite_jugador.scale = Vector2(0.4, 0.4)
+		sprite_jugador.scale = escala_personaje()
 
 
 func procesar_armas(delta):
@@ -4865,9 +6695,14 @@ func disparar(dir_forzada = Vector2.ZERO):
 		return
 	fuego_cd = 0.25
 	var dir = dir_forzada if dir_forzada != Vector2.ZERO else mirando
-	var bala = crear_proyectil(jugador.position + dir * 36, dir * 700.0, 14, color_fuego().lightened(0.3), "balas")
-	bala.body_entered.connect(_on_bala_cuerpo.bind(bala))
-	bala.area_entered.connect(_on_bala_area.bind(bala))
+	var desvios = [Vector2.ZERO]
+	if accesorio_activo == "pistolas":
+		var lado = dir.rotated(PI / 2.0) * 14.0
+		desvios = [lado, -lado]  # dos pistolas: dos balas paralelas
+	for desvio in desvios:
+		var bala = crear_proyectil(jugador.position + dir * 36 + desvio, dir * 700.0, 14, color_fuego().lightened(0.3), "balas")
+		bala.body_entered.connect(_on_bala_cuerpo.bind(bala))
+		bala.area_entered.connect(_on_bala_area.bind(bala))
 
 
 func _on_bala_cuerpo(body, bala):
@@ -4907,6 +6742,9 @@ func aimbot_activo() -> bool:
 # Devuelve la dirección del disparo: 1.º la bala enemiga más cercana (una por una),
 # 2.º si no hay balas, el slime más cercano en rango. Nunca apunta a través de bloques blancos.
 func buscar_objetivo_aimbot() -> Vector2:
+	var arbol = get_tree()
+	if arbol.get_nodes_in_group("fuego_boss").is_empty() and arbol.get_nodes_in_group("enemigos").is_empty() and arbol.get_nodes_in_group("boss").is_empty():
+		return Vector2.ZERO
 	# Celdas ocupadas por bloques blancos (y sus variantes en los mods)
 	var paredes = {}
 	for pared in get_tree().get_nodes_in_group("paredes"):
@@ -4983,7 +6821,7 @@ func intentar_dash():
 
 	# Pequeña animación: el personaje se estira en la dirección del dash y vuelve a la normalidad
 	if sprite_jugador:
-		var base = Vector2(0.4, 0.4)
+		var base = escala_personaje()
 		if absf(d.x) >= absf(d.y):
 			sprite_jugador.scale = base * Vector2(1.5, 0.7)
 		else:
@@ -5221,6 +7059,7 @@ func reiniciar_slime():
 	slime_tiempo = 0.0
 	impulsando = false
 	slimes_usados_col = {}   # los slimes gastados vuelven en el nivel nuevo
+	slimes_usados_id = {}
 	puertas_nivel = []
 	reiniciar_romper()
 	if texto_slime:
@@ -5394,6 +7233,8 @@ func consumir_slime(s: Node):
 	if s == null or not is_instance_valid(s):
 		return
 	slimes_usados_col[int(round(s.position.x / tamaño_bloque))] = true
+	if s.has_meta("sid"):
+		slimes_usados_id[int(s.get_meta("sid"))] = true
 	s.remove_from_group("slimes")
 	s.set_deferred("collision_layer", 0)
 	var tween = s.create_tween()
@@ -5406,6 +7247,13 @@ func pared_rompible(p: Node) -> bool:
 	var col = int(round(p.position.x / tamaño_bloque))
 	if p.has_meta("terreno"):
 		return true  # el terreno suelto se rompe siempre, sin gastar slime
+	if p.has_meta("sid"):  # muros de las salas de slime (niveles 41 a 45)
+		return accesorio_activo == "minero" or slimes_usados_id.has(int(p.get_meta("sid")))
+	if accesorio_activo == "minero":
+		# Con el pico: en los niveles con slimes, bloques infinitos; en los normales, solo 3 por nivel
+		if p is CollisionObject2D and p.collision_layer == 0:
+			return false  # los bloques traspasables no se rompen
+		return en_nivel_con_slimes() or picados_nivel < PICOS_POR_NIVEL
 	var k = puertas_nivel.find(col)
 	if k < 0:
 		return false
@@ -5504,6 +7352,10 @@ func romper_pared(p: Node):
 		logro_minero = true
 		mostrar_mensaje(t("ach_minero_msg"), Color(1, 0.84, 0), 260)
 	animar_pico()
+	if accesorio_activo == "minero" and not en_nivel_con_slimes():
+		picados_nivel += 1
+		var quedan = maxi(PICOS_POR_NIVEL - picados_nivel, 0)
+		mostrar_mensaje(t("pico_quedan") % quedan, Color(0.8, 0.8, 0.8), 300)
 	guardar_logros()
 
 
@@ -5549,6 +7401,22 @@ func colocar_pared(x, y, traspasable = false):
 # Doble pulsación de flecha arriba (en menos de 0.5 s) en el nivel 10:
 # el bloque traspasable empieza a brillar
 func _input(event):
+	# E: abrir o cerrar la mochila (Esc también la cierra)
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_E and not (get_viewport().gui_get_focus_owner() is LineEdit):
+		alternar_mochila()
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and mochila_capa != null:
+		cerrar_mochila()
+		get_viewport().set_input_as_handled()
+		return
+
+	# Q (PC): comerse un sándwich de la mochila
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_Q:
+		if not (get_viewport().gui_get_focus_owner() is LineEdit):
+			usar_sandwich()
+		return
+
 	# Shift (PC): dash hacia la dirección que estás pulsando
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SHIFT:
 		intentar_dash()
@@ -5662,7 +7530,10 @@ func _input(event):
 	caja.add_child(salir)
 
 	var aviso = Label.new()
-	aviso.text = t("mp_pause_note") if mp.get("en_carrera", false) else t("pause_note")
+	var nota_pausa = t("pause_note")
+	if mp.get("en_carrera", false):
+		nota_pausa = t("pvp_pause_note") if mp.get("pvp", false) else t("mp_pause_note")
+	aviso.text = nota_pausa
 	aviso.add_theme_font_size_override("font_size", 20)
 	aviso.modulate = Color(0.6, 0.6, 0.6)
 	aviso.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -5677,7 +7548,7 @@ func cerrar_pausa():
 	pausa_capa.queue_free()
 	pausa_capa = null
 	if mp.get("en_carrera", false):
-		if jugador and not mp_congelado:
+		if jugador and not mp_congelado and (not mp.get("pvp", false) or pvp_vivo):
 			jugador.set_physics_process(true)
 	else:
 		get_tree().paused = false
@@ -5703,6 +7574,9 @@ func guardar_partida():
 	archivo.set_value("partida", "dorado", tiene_dorado)
 	archivo.set_value("partida", "dano_rojos", dano_en_rojos)
 	archivo.set_value("partida", "dano_rojos2", dano_en_rojos2)
+	archivo.set_value("partida", "limpia", run_limpia)
+	archivo.set_value("partida", "sandwiches", sandwiches)
+	archivo.set_value("partida", "mochila_linterna", mochila_linterna)
 	archivo.save(ARCHIVO_PARTIDA)
 
 
@@ -5724,6 +7598,10 @@ func cargar_partida():
 	corazones = clampi(int(archivo.get_value("partida", "corazones", 3)), 1, corazones_max)
 	dano_en_rojos = archivo.get_value("partida", "dano_rojos", false)
 	dano_en_rojos2 = archivo.get_value("partida", "dano_rojos2", false)
+	run_limpia = archivo.get_value("partida", "limpia", true)
+	sandwiches = int(archivo.get_value("partida", "sandwiches", 0))
+	mochila_linterna = archivo.get_value("partida", "mochila_linterna", false)
+	actualizar_sandwich_hud()
 	corazones_visuales[3].visible = tiene_dorado
 	texto_nivel.text = t("level") + ": " + str(nivel_actual)
 	actualizar_corazones()
@@ -5745,10 +7623,17 @@ func abrir_consola():
 	# Solo el dueño tiene consola
 	if not tiene_consola():
 		return
-	# No se abre en los menús ni en la pantalla final (el juego está en pausa) ni si ya está abierta
-	if get_tree().paused or consola_capa != null:
+	# No se abre en los menús ni en la pantalla final (el juego está en pausa) ni si ya está abierta.
+	# Sí se abre en la sala del multijugador. En multijugador NO pausa el juego (los demás siguen jugando).
+	if consola_capa != null or (get_tree().paused and not mp_en_lobby):
 		return
-	get_tree().paused = true
+	consola_pausa_previa = get_tree().paused
+	consola_en_mp = mp.get("activo", false)
+	if consola_en_mp:
+		if jugador and not mp_en_lobby:
+			jugador.set_physics_process(false)  # mientras escribes, tu personaje no se mueve
+	else:
+		get_tree().paused = true
 
 	consola_capa = CanvasLayer.new()
 	consola_capa.layer = 110
@@ -5810,10 +7695,55 @@ func cerrar_consola():
 		return
 	consola_capa.queue_free()
 	consola_capa = null
-	get_tree().paused = false
+	get_tree().paused = consola_pausa_previa
+	if consola_en_mp and jugador and not mp_en_lobby and not mp_congelado and not mp.get("espectando", false) \
+			and (not mp.get("pvp", false) or pvp_vivo):
+		jugador.set_physics_process(true)
 
 
 func _on_comando(texto: String):
+	# "bots" llena todos los huecos libres de la sala con bots (para sacar uno: botón Expulsar)
+	var bruto = texto.strip_edges().to_lower()
+	if bruto == "bots":
+		if not mp.get("activo", false) or not mp.get("dentro", false):
+			consola_aviso.modulate = Color(1, 0.3, 0.3)
+			consola_aviso.text = t("bot_solo_sala")
+			return
+		if mp.host:
+			mp_bot_resultado(mp_llenar_bots())
+		else:
+			mp_pedir_bot.rpc_id(1)
+		return
+	# "NOMBRE comando": permite dirigir comandos a jugadores reales y bots.
+	# Los bots no tienen peer de red: el host modifica su simulación directamente.
+	var partes = texto.strip_edges().split(" ", false)
+	if partes.size() >= 2 and mp.get("nombres", {}).size() > 1 and multiplayer.has_multiplayer_peer():
+		var comando_otro = texto.strip_edges().substr(partes[0].length()).strip_edges()
+		for id in mp.nombres:
+			if int(id) == multiplayer.get_unique_id() or str(mp.nombres[id]).to_upper() != partes[0].to_upper():
+				continue
+			if int(id) < 0:
+				if not mp.get("host", false):
+					consola_aviso.modulate = Color(1, 0.3, 0.3)
+					consola_aviso.text = t("bot_no_ahora")
+					return
+				var c_bot = comando_otro.strip_edges().to_lower()
+				var numero_bot = c_bot.trim_prefix("tp").strip_edges()
+				if numero_bot.is_valid_int() and mp.get("en_carrera", false) and not mp.get("pvp", false):
+					var nivel_bot = int(numero_bot)
+					if nivel_bot >= 1 and nivel_bot <= int(mp.meta) and mp_pos_llegada(int(id)) < 0:
+						if mp_tp_bot(int(id), nivel_bot):
+							cerrar_consola()
+							mostrar_mensaje("%s: tp %d" % [str(mp.nombres[id]), nivel_bot], Color(0.4, 0.8, 1), 420)
+							return
+				consola_aviso.modulate = Color(1, 0.3, 0.3)
+				consola_aviso.text = t("unknown_cmd") % int(mp.meta if mp.get("en_carrera", false) else nivel_final)
+				return
+			if int(id) > 0:
+				mp_comando_remoto.rpc_id(int(id), comando_otro)
+				cerrar_consola()
+				mostrar_mensaje("%s: %s" % [str(mp.nombres[id]), comando_otro], Color(0.4, 0.8, 1), 420)
+				return
 	# No importa cómo se escriba (debug, DEBUG, DeBug...)
 	if texto.strip_edges().to_lower() == "debug":
 		debug_activo = not debug_activo
@@ -5825,13 +7755,46 @@ func _on_comando(texto: String):
 			mostrar_mensaje("DEBUG: OFF", Color(1, 0.4, 0.4), 440)
 	elif texto.strip_edges().to_lower() == "sss":
 		desbloquear_todos_logros()
+	elif texto.strip_edges().to_lower() == "rojo":
+		# prueba: fuerza la puerta roja en el nivel 1
+		puerta_roja_activa = true
+		puerta_roja_entrando = false
+		puerta_k_activa = false
+		teletransportar_a_nivel(1)
+	elif texto.strip_edges().to_lower() == "kkk":
+		# prueba: fuerza la puerta dorada en el nivel 1
+		puerta_k_activa = true
+		puerta_k_entrando = false
+		puerta_roja_activa = false
+		teletransportar_a_nivel(1)
 	else:
 		# Un número (o "tp 12") te teletransporta a ese nivel
 		var numero = texto.strip_edges().to_lower().trim_prefix("tp").strip_edges()
-		if numero.is_valid_int() and int(numero) >= 1 and int(numero) <= nivel_final:
+		var limite_tp = int(mp.meta) if mp.get("en_carrera", false) and not mp.get("pvp", false) else nivel_final
+		if numero.is_valid_int() and int(numero) >= 1 and int(numero) <= limite_tp and (not mp.get("en_carrera", false) or not mp.get("pvp", false)):
 			teletransportar_a_nivel(int(numero))
 		else:
-			consola_aviso.text = t("unknown_cmd") % nivel_final
+			consola_aviso.text = t("unknown_cmd") % limite_tp
+
+
+# Comando de consola mandado por el dueño a otro jugador (solo se acepta si viene del dueño)
+@rpc("any_peer", "call_remote", "reliable")
+func mp_comando_remoto(comando: String):
+	var emisor = multiplayer.get_remote_sender_id()
+	if str(mp.get("nombres", {}).get(emisor, "")) != NOMBRE_DUENO:
+		return
+	var c = comando.strip_edges().to_lower()
+	if c == "sss":
+		desbloquear_todos_logros()  # también se guarda en su dispositivo
+	elif c == "debug":
+		debug_activo = not debug_activo
+		aplicar_debug()
+		mostrar_mensaje("DEBUG: ON" if debug_activo else "DEBUG: OFF", Color(0.3, 1, 0.3), 440)
+	else:
+		var numero = c.trim_prefix("tp").strip_edges()
+		var limite_tp = int(mp.meta) if mp.get("en_carrera", false) and not mp.get("pvp", false) else nivel_final
+		if numero.is_valid_int() and int(numero) >= 1 and int(numero) <= limite_tp and (not mp.get("en_carrera", false) or not mp.get("pvp", false)):
+			teletransportar_a_nivel(int(numero))
 
 
 # Salta directamente a un nivel (solo desde la consola)
@@ -5859,7 +7822,10 @@ func desbloquear_todos_logros():
 	logro_slimekiller = true
 	logro_piedras = true
 	logro_minero = true
+	logro_pistolas = true
 	logro_sticky = true
+	kkk_desbloqueado = true
+	logro_mochila = true
 	piedras_rotas = maxi(piedras_rotas, PIEDRAS_PARA_LOGRO)
 	guardar_logros()
 	cerrar_consola()
@@ -6036,6 +8002,10 @@ func crear_linterna(celda: Vector2i):
 	area.add_child(colision)
 	area.body_entered.connect(_on_linterna_tomada.bind(area))
 	add_child(area)
+	# Con la mochila, al llegar al primer nivel con linterna la guardas para siempre: ya no hay que buscarla
+	if accesorio_activo == "mochila":
+		mochila_linterna = true
+		(func(): _on_linterna_tomada(jugador, area)).call_deferred()
 
 
 func _on_linterna_tomada(body, area):
@@ -6133,6 +8103,9 @@ func _on_puerta_tocada(body):
 				mp_termine.call_deferred()
 				return
 			mp_intento = 0
+		# Dejar un slime enemigo vivo (niveles 36 a 39) también arruina el premio de las pistolas
+		if nivel_actual >= nivel_armas and nivel_actual < nivel_jefe and get_tree().get_nodes_in_group("enemigos").size() > 0:
+			run_limpia = false
 		# La puerta del último nivel termina la Alpha
 		if nivel_actual >= nivel_final:
 			terminar_alpha.call_deferred()
@@ -6149,9 +8122,15 @@ func _on_puerta_tocada(body):
 			guardar_logros()
 		nivel_actual += 1
 		texto_nivel.text = t("level") + ": " + str(nivel_actual)
+		# Con la mochila, cada 20 niveles (al acabar el 20, el 40...) ganas un sándwich
+		var gana_sandwich = accesorio_activo == "mochila" and (nivel_actual - 1) % 20 == 0 and not mp.get("en_carrera", false)
+		if gana_sandwich:
+			sandwiches += 1
 		# Diferido para no modificar la física dentro de la señal
 		generar_mapa_procedural.call_deferred()
-		if gana_hitbox:
+		if gana_sandwich:
+			mostrar_mensaje.call_deferred(t("sandwich_got"), Color(1, 0.8, 0.4), 300)
+		elif gana_hitbox:
 			# Se muestra después de generar el nivel (que borra los carteles)
 			mostrar_mensaje.call_deferred(t("ach_hitbox_msg"), Color(1, 0.84, 0), 280)
 		elif gana_hitbox2:
@@ -6163,6 +8142,390 @@ func _on_puerta_tocada(body):
 # ==========================================
 # Al abrir el juego se lee el archivo guardado en el dispositivo
 # para saber qué logros ya se consiguieron antes.
+# ==========================================
+# DATOS EN LA NUBE (uno por nombre de usuario)
+# ==========================================
+# Los logros, mods y accesorios se guardan también en el servidor (el mismo de la multijugador).
+# El primer dispositivo que usa un nombre se queda con él. Si otro dispositivo usa ese mismo nombre,
+# el servidor lo rechaza y ese dispositivo guarda solo en su memoria.
+const ARCHIVO_DISPOSITIVO = "user://dispositivo.cfg"
+var nube_activa = false
+var nube_ocupado = false
+var nube_sucio = false
+var nube_esperando = false
+var nube_ts = 0              # fecha del último guardado local (para saber si la nube es más nueva)
+var id_dispositivo = ""
+
+
+func nube_url() -> String:
+	if url_relay == "":
+		return ""
+	return url_relay.replace("wss://", "https://").replace("ws://", "http://")
+
+
+# Número al azar que identifica este dispositivo (se crea una vez y no se sube a la nube)
+func nube_id_dispositivo() -> String:
+	if id_dispositivo != "":
+		return id_dispositivo
+	var cf = ConfigFile.new()
+	if cf.load(ARCHIVO_DISPOSITIVO) == OK:
+		id_dispositivo = str(cf.get_value("d", "id", ""))
+	if id_dispositivo == "":
+		id_dispositivo = Crypto.new().generate_random_bytes(12).hex_encode()
+		cf.set_value("d", "id", id_dispositivo)
+		cf.save(ARCHIVO_DISPOSITIVO)
+	return id_dispositivo
+
+
+# Devuelve {"codigo": código HTTP (0 = sin conexión), "datos": respuesta}
+func nube_peticion(metodo: int, ruta: String, cuerpo: Dictionary = {}) -> Dictionary:
+	var h = HTTPRequest.new()
+	h.timeout = 90.0  # el servidor gratis tarda en despertar
+	h.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(h)
+	var texto_cuerpo = JSON.stringify(cuerpo) if metodo == HTTPClient.METHOD_POST else ""
+	var err = h.request(nube_url() + ruta, ["Content-Type: application/json"], metodo, texto_cuerpo)
+	if err != OK:
+		h.queue_free()
+		return {"codigo": 0, "datos": {}}
+	var r = await h.request_completed
+	h.queue_free()
+	var json_texto = (r[3] as PackedByteArray).get_string_from_utf8()
+	var js = JSON.parse_string(json_texto)
+	return {"codigo": int(r[1]) if int(r[0]) == HTTPRequest.RESULT_SUCCESS else 0, "datos": js if js is Dictionary else {}}
+
+
+func nube_aviso_ocupado():
+	nube_activa = false
+	mostrar_mensaje(t("nube_ocupada"), Color(1, 0.7, 0.3), 300)
+
+
+# ---------- Contraseña de la cuenta ----------
+signal nube_clave_lista(valor)
+var nube_pidiendo = false
+var nube_capa: CanvasLayer
+
+
+func nube_clave_local(nombre: String) -> String:
+	var cf = ConfigFile.new()
+	if cf.load(ARCHIVO_DISPOSITIVO) == OK:
+		return str(cf.get_value("c", nombre.to_upper(), ""))
+	return ""
+
+
+func nube_guardar_clave(nombre: String, clave: String):
+	var cf = ConfigFile.new()
+	cf.load(ARCHIVO_DISPOSITIVO)
+	cf.set_value("c", nombre.to_upper(), clave)
+	cf.save(ARCHIVO_DISPOSITIVO)
+
+
+# Capa encima de todo con una caja vertical donde se ponen los textos y campos
+func nube_abrir_capa() -> VBoxContainer:
+	if is_instance_valid(nube_capa):
+		nube_capa.queue_free()
+	nube_capa = CanvasLayer.new()
+	nube_capa.layer = 130
+	nube_capa.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(nube_capa)
+	var fondo = ColorRect.new()
+	fondo.color = Color(0, 0, 0, 0.88)
+	fondo.mouse_filter = Control.MOUSE_FILTER_STOP
+	nube_capa.add_child(fondo)
+	fondo.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var centro = CenterContainer.new()
+	nube_capa.add_child(centro)
+	centro.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var caja = VBoxContainer.new()
+	caja.add_theme_constant_override("separation", 14)
+	caja.custom_minimum_size = Vector2(620, 0)
+	centro.add_child(caja)
+	return caja
+
+
+func nube_cerrar_capa():
+	if is_instance_valid(nube_capa):
+		nube_capa.queue_free()
+	nube_capa = null
+
+
+func nube_etiqueta(caja: VBoxContainer, texto: String, tam: int, color: Color) -> Label:
+	var l = Label.new()
+	l.text = texto
+	l.add_theme_font_size_override("font_size", tam)
+	l.modulate = color
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(620, 0)
+	caja.add_child(l)
+	return l
+
+
+func nube_espera():
+	var caja = nube_abrir_capa()
+	nube_etiqueta(caja, t("nube_conectando"), 32, Color(0.7, 0.85, 1))
+
+
+# Cuadro de iniciar sesión ("login") o registrarse ("registro"). Devuelve {"u":..., "c":...} o {} si se cancela
+func nube_dialogo(modo: String, error: String = "") -> Dictionary:
+	var registro = modo == "registro"
+	var caja = nube_abrir_capa()
+	nube_etiqueta(caja, t("nube_t_registro") if registro else t("nube_t_login"), 40, Color(0, 0.6, 1))
+	nube_etiqueta(caja, t("nube_s_registro") if registro else t("nube_s_login"), 20, Color(0.75, 0.75, 0.75))
+	var campo_u = LineEdit.new()
+	campo_u.placeholder_text = t("username")
+	campo_u.max_length = 10
+	campo_u.custom_minimum_size = Vector2(620, 56)
+	campo_u.add_theme_font_size_override("font_size", 28)
+	caja.add_child(campo_u)
+	var campo1 = LineEdit.new()
+	campo1.secret = true
+	campo1.placeholder_text = t("nube_pw")
+	campo1.max_length = 40
+	campo1.custom_minimum_size = Vector2(620, 56)
+	campo1.add_theme_font_size_override("font_size", 28)
+	caja.add_child(campo1)
+	var campo2: LineEdit = null
+	if registro:
+		campo2 = LineEdit.new()
+		campo2.secret = true
+		campo2.placeholder_text = t("nube_pw2")
+		campo2.max_length = 40
+		campo2.custom_minimum_size = Vector2(620, 56)
+		campo2.add_theme_font_size_override("font_size", 28)
+		caja.add_child(campo2)
+	var aviso = nube_etiqueta(caja, error, 22, Color(1, 0.4, 0.4))
+	var fila = HBoxContainer.new()
+	fila.alignment = BoxContainer.ALIGNMENT_CENTER
+	fila.add_theme_constant_override("separation", 20)
+	caja.add_child(fila)
+	var enviar = func():
+		var u = campo_u.text.strip_edges()
+		if u == "":
+			aviso.text = t("nube_sin_usuario")
+		elif not registro and u.to_lower() == CLAVE_DUENO:
+			nube_clave_lista.emit({"u": u, "c": ""})  # código del dueño: sin contraseña
+		elif campo1.text.length() < 4:
+			aviso.text = t("nube_corta")
+		elif registro and campo2.text != campo1.text:
+			aviso.text = t("nube_no_coincide")
+		else:
+			nube_clave_lista.emit({"u": u, "c": campo1.text})
+	var boton_ok = crear_boton_en(fila, t("nube_aceptar"), 220, 56, 26)
+	boton_ok.pressed.connect(enviar)
+	var boton_no = crear_boton_en(fila, t("nube_cancelar"), 220, 56, 26)
+	boton_no.pressed.connect(func(): nube_clave_lista.emit({}))
+	campo_u.text_submitted.connect(func(_t): campo1.grab_focus())
+	var tras_campo1 = func(_t):
+		if registro:
+			campo2.grab_focus()
+		else:
+			enviar.call()
+	campo1.text_submitted.connect(tras_campo1)
+	if campo2:
+		campo2.text_submitted.connect(func(_t): enviar.call())
+	campo_u.grab_focus.call_deferred()
+	var r = await nube_clave_lista
+	nube_cerrar_capa()
+	return r if r is Dictionary else {}
+
+
+# Usa los datos de la nube (si son más nuevos, o siempre al recuperar una cuenta)
+func nube_aplicar(datos_texto: String, forzar: bool) -> bool:
+	var cf = ConfigFile.new()
+	if cf.parse(datos_texto) == OK and (forzar or int(cf.get_value("perfil", "ts", 0)) > nube_ts):
+		cf.save(ARCHIVO_LOGROS)
+		cargar_logros()
+		if is_instance_valid(campo_nombre):
+			campo_nombre.text = nombre_usuario
+			actualizar_check()
+			actualizar_boton_z()
+		return true
+	return false
+
+
+# Deja la sesión iniciada con este usuario y esta contraseña
+func nube_abrir_sesion(usuario: String, clave: String):
+	nombre_usuario = usuario
+	nombre_bloqueado = true
+	nube_guardar_clave(usuario, clave)
+	nube_activa = nube_url() != ""
+	guardar_logros()
+	mostrar_pantalla_principal()
+	actualizar_boton_z()
+
+
+# Iniciar sesión con usuario + contraseña. Devuelve "ok", "no", "demasiados" o "sin_conexion"
+func nube_entrar_cuenta(usuario: String, clave: String, es_dueno: bool) -> String:
+	if nube_pidiendo:
+		return "sin_conexion"
+	nube_pidiendo = true
+	var res = "sin_conexion"
+	if nube_url() != "":
+		nube_espera()
+		var r = await nube_peticion(HTTPClient.METHOD_POST, "/nube/entrar", {"nombre": usuario, "clave": clave, "dispositivo": nube_id_dispositivo()})
+		nube_cerrar_capa()
+		if r.codigo == 200:
+			nube_aplicar(str(r.datos.get("datos", "")), true)  # los datos de la cuenta mandan
+			nube_abrir_sesion(usuario, clave)
+			mostrar_mensaje(t("nube_listo"), Color(0.4, 1, 0.4), 300)
+			res = "ok"
+		elif r.codigo == 404:
+			res = "no"
+			if es_dueno:
+				# primera vez del dueño: se crea su cuenta con los datos de este dispositivo
+				nombre_usuario = usuario
+				nombre_bloqueado = true
+				guardar_logros()
+				var cf = ConfigFile.new()
+				cf.load(ARCHIVO_LOGROS)
+				var r2 = await nube_peticion(HTTPClient.METHOD_POST, "/nube/crear", {"nombre": usuario, "clave": clave, "dispositivo": nube_id_dispositivo(), "datos": cf.encode_to_text()})
+				if r2.codigo == 200:
+					nube_abrir_sesion(usuario, clave)
+					res = "ok"
+		elif r.codigo == 429:
+			res = "demasiados"
+	if es_dueno and res == "sin_conexion":
+		nube_abrir_sesion(usuario, clave)  # sin internet el dueño entra igual (solo en este dispositivo)
+		res = "ok"
+	nube_pidiendo = false
+	return res
+
+
+func _on_login_pulsado():
+	var error = ""
+	for intento in range(8):
+		var d = await nube_dialogo("login", error)
+		if d.is_empty():
+			return
+		var u = str(d["u"]).strip_edges().left(10)
+		var r
+		if u.to_lower() == CLAVE_DUENO:
+			# Código del dueño: si en este dispositivo ya entraste con tu contraseña, usa esa misma cuenta
+			var guardada = nube_clave_local(NOMBRE_DUENO)
+			r = await nube_entrar_cuenta(NOMBRE_DUENO, guardada if guardada != "" else CLAVE_DUENO, true)
+		elif u.to_upper() == NOMBRE_DUENO:
+			# El nombre del dueño solo entra con la contraseña del dueño
+			if str(d["c"]).sha256_text() == HUELLA_DUENO:
+				r = await nube_entrar_cuenta(NOMBRE_DUENO, str(d["c"]), true)
+			else:
+				error = t("nube_mala_login")
+				continue
+		else:
+			r = await nube_entrar_cuenta(u, str(d["c"]), false)
+		if r == "ok":
+			return
+		if r == "sin_conexion":
+			mostrar_mensaje(t("nube_sin_conexion"), Color(1, 0.7, 0.3), 300)
+			return
+		error = t("nube_demasiados") if r == "demasiados" else t("nube_mala_login")
+
+
+func _on_registro_pulsado():
+	var error = ""
+	for intento in range(8):
+		var d = await nube_dialogo("registro", error)
+		if d.is_empty():
+			return
+		var u = str(d["u"]).strip_edges().left(10)
+		var c = str(d["c"])
+		if u.to_upper() == NOMBRE_DUENO or u.to_lower() == CLAVE_DUENO:
+			error = t("nube_reservado")
+			continue
+		if nube_url() == "":
+			mostrar_mensaje(t("nube_sin_conexion"), Color(1, 0.7, 0.3), 300)
+			return
+		# los datos de este dispositivo pasan a ser los de la cuenta nueva
+		var antes_nombre = nombre_usuario
+		var antes_bloq = nombre_bloqueado
+		nombre_usuario = u
+		nombre_bloqueado = true
+		guardar_logros()
+		var cf = ConfigFile.new()
+		cf.load(ARCHIVO_LOGROS)
+		nube_espera()
+		var r = await nube_peticion(HTTPClient.METHOD_POST, "/nube/crear", {"nombre": u, "clave": c, "dispositivo": nube_id_dispositivo(), "datos": cf.encode_to_text()})
+		nube_cerrar_capa()
+		if r.codigo == 200:
+			nube_abrir_sesion(u, c)
+			mostrar_mensaje(t("nube_listo"), Color(0.4, 1, 0.4), 300)
+			return
+		nombre_usuario = antes_nombre
+		nombre_bloqueado = antes_bloq
+		guardar_logros()
+		if r.codigo == 409:
+			error = t("nube_existe")
+		elif r.codigo == 429:
+			error = t("nube_demasiados")
+		else:
+			mostrar_mensaje(t("nube_sin_conexion"), Color(1, 0.7, 0.3), 300)
+			return
+
+
+# Cerrar sesión: sube lo último, borra lo de este dispositivo y reinicia el juego limpio
+func _on_cerrar_sesion_pulsado():
+	if nube_activa and not nube_ocupado:
+		await nube_subir_ahora()
+	nube_guardar_clave(nombre_usuario, "")
+	cerrando_sesion = true
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(ARCHIVO_LOGROS))
+	get_tree().reload_current_scene()
+
+
+# Al darle a Jugar: con sesión iniciada, sincroniza con la nube usando la contraseña guardada
+func nube_sincronizar():
+	nube_activa = false
+	if nombre_usuario == "" or not nombre_bloqueado or nube_url() == "" or nube_ocupado or nube_pidiendo:
+		return
+	var clave = nube_clave_local(nombre_usuario)
+	if clave == "":
+		return  # sin contraseña guardada: solo en este dispositivo
+	nube_ocupado = true
+	var r = await nube_peticion(HTTPClient.METHOD_POST, "/nube/entrar", {"nombre": nombre_usuario, "clave": clave, "dispositivo": nube_id_dispositivo()})
+	nube_ocupado = false
+	if r.codigo == 200:
+		nube_activa = true
+		if not nube_aplicar(str(r.datos.get("datos", "")), false):
+			nube_subir_ahora()
+	elif r.codigo == 404:
+		# el registro desapareció del servidor: se vuelve a crear con lo de aquí
+		var cf = ConfigFile.new()
+		cf.load(ARCHIVO_LOGROS)
+		var r2 = await nube_peticion(HTTPClient.METHOD_POST, "/nube/crear", {"nombre": nombre_usuario, "clave": clave, "dispositivo": nube_id_dispositivo(), "datos": cf.encode_to_text()})
+		nube_activa = r2.codigo == 200
+
+
+# Cada guardado local pide subirlo; se junta todo lo de 3 s en una sola subida
+func nube_subir_pronto():
+	if not nube_activa:
+		return
+	nube_sucio = true
+	if nube_esperando:
+		return
+	nube_esperando = true
+	await get_tree().create_timer(3.0, true).timeout
+	nube_esperando = false
+	nube_subir_ahora()
+
+
+func nube_subir_ahora():
+	if not nube_activa or nube_ocupado or nombre_usuario == "":
+		return
+	var cf = ConfigFile.new()
+	if cf.load(ARCHIVO_LOGROS) != OK:
+		return
+	nube_sucio = false
+	nube_ocupado = true
+	var r = await nube_peticion(HTTPClient.METHOD_POST, "/nube", {"nombre": nombre_usuario, "clave": nube_clave_local(nombre_usuario), "dispositivo": nube_id_dispositivo(), "datos": cf.encode_to_text()})
+	nube_ocupado = false
+	if r.codigo == 409:
+		nube_aviso_ocupado()
+	elif r.codigo == 401:
+		nube_activa = false  # contraseña distinta: se guarda solo aquí hasta volver a entrar
+	elif nube_sucio:
+		nube_subir_pronto()
+
+
 func cargar_logros():
 	var archivo = ConfigFile.new()
 	if archivo.load(ARCHIVO_LOGROS) == OK:
@@ -6173,11 +8536,16 @@ func cargar_logros():
 		logro_hitbox2 = archivo.get_value("logros", "hitbox2", false)
 		logro_door = archivo.get_value("logros", "door", false)
 		logro_slimekiller = archivo.get_value("logros", "slimekiller", false)
+		kkk_desbloqueado = archivo.get_value("logros", "kkk", false)
+		logro_mochila = archivo.get_value("logros", "mochila", false)
+		partidas_para_roja = int(archivo.get_value("logros", "roja_cuenta", randi_range(1, 10)))
 		logro_piedras = archivo.get_value("logros", "piedras_logro", false)
 		logro_minero = archivo.get_value("logros", "minero", false)
+		logro_pistolas = archivo.get_value("logros", "pistolas", false)
 		logro_sticky = archivo.get_value("logros", "sticky", false)
 		piedras_rotas = int(archivo.get_value("logros", "piedras", 0))
 		tutorial_dash_completo = archivo.get_value("logros", "tutorial_dash", false)
+		nube_ts = int(archivo.get_value("perfil", "ts", 0))
 		nombre_bloqueado = archivo.get_value("perfil", "bloqueado", false)
 		nombre_usuario = str(archivo.get_value("perfil", "nombre", "")).left(10)
 		idioma = str(archivo.get_value("perfil", "idioma", idioma))
@@ -6201,11 +8569,17 @@ func cargar_logros():
 			mods_instalados.erase("ils")
 			if mod_activo == "ils":
 				mod_activo = "base"
+		if not mod_desbloqueado("kkk"):
+			mods_instalados.erase("kkk")
+			if mod_activo == "kkk":
+				mod_activo = "base"
 		if accesorio_activo != "" and not accesorio_desbloqueado(accesorio_activo):
 			accesorio_activo = ""
 
 
 func guardar_logros():
+	if cerrando_sesion:
+		return
 	var archivo = ConfigFile.new()
 	archivo.set_value("logros", "end", logro_end)
 	archivo.set_value("logros", "gold", logro_gold)
@@ -6214,24 +8588,35 @@ func guardar_logros():
 	archivo.set_value("logros", "hitbox2", logro_hitbox2)
 	archivo.set_value("logros", "door", logro_door)
 	archivo.set_value("logros", "slimekiller", logro_slimekiller)
+	archivo.set_value("logros", "kkk", kkk_desbloqueado)
+	archivo.set_value("logros", "mochila", logro_mochila)
+	archivo.set_value("logros", "roja_cuenta", partidas_para_roja)
 	archivo.set_value("logros", "piedras_logro", logro_piedras)
 	archivo.set_value("logros", "minero", logro_minero)
+	archivo.set_value("logros", "pistolas", logro_pistolas)
 	archivo.set_value("logros", "sticky", logro_sticky)
 	archivo.set_value("logros", "piedras", piedras_rotas)
 	archivo.set_value("logros", "tutorial_dash", tutorial_dash_completo)
 	archivo.set_value("perfil", "bloqueado", nombre_bloqueado)
 	archivo.set_value("perfil", "nombre", nombre_usuario)
 	archivo.set_value("perfil", "idioma", idioma)
+	nube_ts = int(Time.get_unix_time_from_system())
+	archivo.set_value("perfil", "ts", nube_ts)
 	archivo.set_value("mods", "instalados", mods_instalados)
 	archivo.set_value("mods", "accesorio", accesorio_activo)
 	archivo.set_value("mods", "activo", mod_activo)
 	archivo.save(ARCHIVO_LOGROS)
+	nube_subir_pronto()
 
 
 # Pantalla final: "You finished the Alpha!" + logro ¿End? (el texto del logro solo sale la primera vez)
 func terminar_alpha():
 	var primera_vez = not logro_end
 	logro_end = true
+	var gana_pistolas = run_limpia and not logro_pistolas
+	if gana_pistolas:
+		logro_pistolas = true
+	run_limpia = true  # la próxima partida empieza limpia
 	guardar_logros()
 
 	# La Alpha terminó: ya no hay partida que guardar (se borra el archivo de guardado)
@@ -6288,6 +8673,14 @@ func terminar_alpha():
 		nombre_logro.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		caja.add_child(nombre_logro)
 
+	if gana_pistolas:
+		var premio = Label.new()
+		premio.text = t("pistolas_ganadas")
+		premio.add_theme_font_size_override("font_size", 40)
+		premio.modulate = Color(0.4, 1, 0.4)
+		premio.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		caja.add_child(premio)
+
 	var boton_menu = Button.new()
 	boton_menu.text = t("menu")
 	boton_menu.custom_minimum_size = Vector2(280, 80)
@@ -6330,11 +8723,25 @@ func crear_barrera_invisible(pos, tam):
 # ==========================================
 # CREACIÓN Y MOVIMIENTO DEL JUGADOR
 # ==========================================
+# Imagen del personaje: si en el proyecto existe "personaje.png" se usa esa; si no, el ícono de Godot.
+# Se dibuja siempre de unos 51 px de ancho, sea del tamaño que sea la imagen.
+func textura_personaje() -> Texture2D:
+	if ResourceLoader.exists("res://personaje.png"):
+		return load("res://personaje.png")
+	return preload("res://icon.svg")
+
+
+func escala_personaje() -> Vector2:
+	var tex = textura_personaje()
+	var ancho = maxf(float(tex.get_width()), 1.0)
+	return Vector2.ONE * (51.2 / ancho)
+
+
 func crear_jugador_auxiliar():
 	jugador = CharacterBody2D.new()
 	var sprite = Sprite2D.new()
-	sprite.texture = preload("res://icon.svg")
-	sprite.scale = Vector2(0.4, 0.4)
+	sprite.texture = textura_personaje()
+	sprite.scale = escala_personaje()
 
 	var colision = CollisionShape2D.new()
 	var forma = RectangleShape2D.new()
