@@ -1,5 +1,7 @@
 extends Node2D
 
+# The Blue Door - Beta 5.1.3: mapas de navegación refinados para bots.
+
 # Icono Wi-Fi animado del lobby: las ondas se iluminan de arriba hacia abajo.
 # Texto del código con entrada en ola: cada carácter aparece de izquierda
 # a derecha, sube, baja y termina exactamente en su posición original.
@@ -44,6 +46,60 @@ class WaveCodeText extends Control:
 				anim_caracter.tween_property(caracter, "position:y", 0.0, 0.20).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT).set_delay(0.02)
 
 
+# Fondo ambiental ligero del menú: partículas suaves y líneas de luz.
+# Se actualiza a 30 Hz para dar vida al menú sin cargar innecesariamente el juego.
+class MenuAmbientFX extends Control:
+	var particulas: Array[Dictionary] = []
+	var acumulador := 0.0
+	var tiempo := 0.0
+
+	func _ready():
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		for i in range(26):
+			particulas.append({
+				"pos": Vector2(randf_range(0.0, 1152.0), randf_range(0.0, 640.0)),
+				"radio": randf_range(1.0, 2.6),
+				"vel": randf_range(7.0, 20.0),
+				"fase": randf_range(0.0, TAU)
+			})
+
+	func _process(delta):
+		acumulador += delta
+		if acumulador < 0.033:
+			return
+		var paso = acumulador
+		acumulador = 0.0
+		tiempo += paso
+		for particula in particulas:
+			var p: Vector2 = particula["pos"]
+			p.y -= float(particula["vel"]) * paso
+			p.x += sin(tiempo * 0.55 + float(particula["fase"])) * 4.0 * paso
+			if p.y < -8.0:
+				p.y = size.y + 8.0
+				p.x = randf_range(0.0, size.x)
+			if p.x < -8.0:
+				p.x = size.x + 8.0
+			elif p.x > size.x + 8.0:
+				p.x = -8.0
+			particula["pos"] = p
+		queue_redraw()
+
+	func _draw():
+		# Líneas muy tenues que aportan profundidad sin tapar los controles.
+		var ancho = size.x
+		var alto = size.y
+		for i in range(1, 7):
+			var y = float(i) * alto / 7.0
+			draw_line(Vector2(0.0, y), Vector2(ancho, y), Color(0.08, 0.28, 0.42, 0.055), 1.0)
+		for particula in particulas:
+			var p: Vector2 = particula["pos"]
+			var pulso = 0.55 + 0.45 * sin(tiempo * 1.4 + float(particula["fase"]))
+			var alpha = 0.12 + pulso * 0.22
+			var radio = float(particula["radio"])
+			draw_circle(p, radio * 2.2, Color(0.04, 0.48, 0.82, alpha * 0.22))
+			draw_circle(p, radio, Color(0.35, 0.78, 1.0, alpha))
+
+
 var plantilla_pared = preload("res://pared.tscn")
 
 # ==========================================
@@ -72,6 +128,11 @@ var menu_capa: CanvasLayer      # menú principal (se borra al elegir dispositiv
 var menu_caja: VBoxContainer    # contenido del menú (cambia entre pantallas)
 var menu_animaciones_activas = true  # efectos ligeros: solo se usan mientras el menú está abierto
 var menu_transicion_activa = false
+var flash_visual: ColorRect
+var flash_visual_tween: Tween
+var pulso_vida_baja: ColorRect
+var tiempo_pulso_vida_baja := 0.0
+var rojos_cache: Array = []  # Peligros del nivel, cacheados para evitar consultas al SceneTree cada frame.
 
 
 # Transición cinematográfica entre pantallas del menú.
@@ -440,7 +501,7 @@ const TEXTOS = {
 		"ach_kkk_n": "The TRIPLE K",
 		"ach_kkk_d": "Find the door of The TRIPLE K",
 		"ach_end_n": "End?",
-		"ach_end_d": "Finish the Alpha",
+		"ach_end_d": "Finish the Beta",
 		"ach_gold_n": "Gold",
 		"ach_gold_d": "Heart of gold!",
 		"ach_modder_n": "Modder",
@@ -523,7 +584,7 @@ const TEXTOS = {
 		"nube_aceptar": "OK",
 		"mod_pistolas_n": "Dual pistols",
 		"mod_pistolas_d": "Two pistols at once: every shot fires two bullets",
-		"mod_pistolas_lock": "Beat the Alpha killing every slime without taking damage",
+		"mod_pistolas_lock": "Beat the Beta killing every slime without taking damage",
 		"mod_mochila_n": "Backpack",
 		"mod_mochila_d": "Press E to open it and see your items. You keep the lantern for good from the first lantern level, and every 20 levels you get a sandwich: 4 seconds of invincibility and +1 heart",
 		"mod_mochila_lock": "Find the red door",
@@ -621,7 +682,7 @@ const TEXTOS = {
 		"close": "CLOSE",
 		"unknown_cmd": "Unknown command (type a level 1-%d)",
 		"tp_msg": "TP: LEVEL %d",
-		"end_title": "YOU FINISHED THE ALPHA!",
+		"end_title": "YOU FINISHED THE BETA!",
 		"ach_unlocked": "ACHIEVEMENT UNLOCKED!",
 		"menu": "MENU",
 	},
@@ -666,7 +727,7 @@ const TEXTOS = {
 		"ach_kkk_n": "The TRIPLE K",
 		"ach_kkk_d": "Encuentra la puerta de la The TRIPLE K",
 		"ach_end_n": "¿Fin?",
-		"ach_end_d": "Termina la Alpha",
+		"ach_end_d": "Termina la Beta",
 		"ach_gold_n": "Oro",
 		"ach_gold_d": "¡Corazón de oro!",
 		"ach_modder_n": "Modder",
@@ -749,7 +810,7 @@ const TEXTOS = {
 		"nube_aceptar": "ACEPTAR",
 		"mod_pistolas_n": "Pistolas dobles",
 		"mod_pistolas_d": "Dos pistolas a la vez: cada disparo lanza dos balas",
-		"mod_pistolas_lock": "Pásate la Alpha matando a todos los slimes sin recibir daño",
+		"mod_pistolas_lock": "Pásate la Beta matando a todos los slimes sin recibir daño",
 		"mod_mochila_n": "Mochila",
 		"mod_mochila_d": "Pulsa E para abrirla y ver tus objetos. Guardas la linterna para siempre desde el primer nivel con linterna, y cada 20 niveles ganas un sándwich: 4 segundos de invencibilidad y +1 corazón",
 		"mod_mochila_lock": "Encuentra la puerta roja",
@@ -847,7 +908,7 @@ const TEXTOS = {
 		"close": "CERRAR",
 		"unknown_cmd": "Comando desconocido (escribe un nivel 1-%d)",
 		"tp_msg": "TP: NIVEL %d",
-		"end_title": "¡TERMINASTE LA ALPHA!",
+		"end_title": "¡TERMINASTE LA BETA!",
 		"ach_unlocked": "¡LOGRO DESBLOQUEADO!",
 		"menu": "MENÚ",
 	},
@@ -892,7 +953,7 @@ const TEXTOS = {
 		"ach_kkk_n": "The TRIPLE K",
 		"ach_kkk_d": "Найдите дверь The TRIPLE K",
 		"ach_end_n": "Конец?",
-		"ach_end_d": "Пройди Альфу",
+		"ach_end_d": "Пройди Бету",
 		"ach_gold_n": "Золото",
 		"ach_gold_d": "Золотое сердце!",
 		"ach_modder_n": "Моддер",
@@ -975,7 +1036,7 @@ const TEXTOS = {
 		"nube_aceptar": "ОК",
 		"mod_pistolas_n": "Двойные пистолеты",
 		"mod_pistolas_d": "Два пистолета сразу: каждый выстрел — две пули",
-		"mod_pistolas_lock": "Пройди альфу, убив всех слаймов и не получив урона",
+		"mod_pistolas_lock": "Пройди бету, убив всех слаймов и не получив урона",
 		"mod_mochila_n": "Рюкзак",
 		"mod_mochila_d": "Нажмите E, чтобы открыть и увидеть предметы. Фонарь остаётся у вас навсегда с первого уровня с фонарём, а каждые 20 уровней вы получаете бутерброд: 4 секунды неуязвимости и +1 сердце",
 		"mod_mochila_lock": "Найди красную дверь",
@@ -1073,7 +1134,7 @@ const TEXTOS = {
 		"close": "ЗАКРЫТЬ",
 		"unknown_cmd": "Неизвестная команда (введи уровень 1-%d)",
 		"tp_msg": "ТП: УРОВЕНЬ %d",
-		"end_title": "ТЫ ПРОШЁЛ АЛЬФУ!",
+		"end_title": "ТЫ ПРОШЁЛ БЕТУ!",
 		"ach_unlocked": "ДОСТИЖЕНИЕ ПОЛУЧЕНО!",
 		"menu": "МЕНЮ",
 	},
@@ -1355,6 +1416,11 @@ func crear_menu_principal():
 	menu_capa.add_child(fondo)
 	fondo.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
+	# Ambiente visual animado del menú (efecto decorativo, independiente del juego).
+	var ambiente = MenuAmbientFX.new()
+	ambiente.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	menu_capa.add_child(ambiente)
+
 	var centro = CenterContainer.new()
 	menu_capa.add_child(centro)
 	centro.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1483,7 +1549,7 @@ func mostrar_pantalla_principal():
 	animar_puerta_menu(puerta_deco)
 
 	crear_etiqueta_menu("THE BLUE DOOR", 72, Color(0, 0.6, 1))
-	crear_etiqueta_menu("BETA 4.1.5", 24, Color(0.6, 0.6, 0.6))
+	crear_etiqueta_menu("BETA 5.1.3", 24, Color(0.6, 0.6, 0.6))
 
 	var fila = HBoxContainer.new()
 	fila.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1505,7 +1571,7 @@ func mostrar_pantalla_principal():
 	boton_accesorios.pressed.connect(_transicionar_menu.bind(_on_accesorios_pulsado, boton_accesorios))
 	var boton_mods = crear_boton_en(col, t("mods"), 220, 52, 30)
 	boton_mods.pressed.connect(_transicionar_menu.bind(_on_mods_desde_menu, boton_mods))
-	var titulo_prox = PROXIMAS.get(idioma, PROXIMAS["en"])["titulo"]
+	var titulo_prox = "Próximas updates" if idioma == "es" else ("Upcoming updates" if idioma == "en" else "Обновления")
 	var boton_proximas = crear_boton_en(col, titulo_prox, 220, 40, 18)
 	boton_proximas.pressed.connect(_transicionar_menu.bind(_on_proximas_pulsado, boton_proximas))
 
@@ -1523,29 +1589,384 @@ func mostrar_pantalla_principal():
 	boton_jugar.grab_focus.call_deferred()
 
 
-# Escribe cada novedad entre comillas dentro de "puntos"
-const PROXIMAS = {
-	"es": {"titulo": "Próximas updates", "pronto": "Próximamente...", "puntos": []},
-	"en": {"titulo": "Upcoming updates", "pronto": "Coming soon...", "puntos": []},
-	"ru": {"titulo": "Обновления", "pronto": "Скоро...", "puntos": []},
-}
-
+# Roadmap integrado en el menú. El contenido completo también está publicado en GitHub.
+const ROADMAP_URL = "https://github.com/KANSITOXSZ/The-Blue-Door/blob/main/ROADMAP.md"
 
 func _on_proximas_pulsado():
 	entradas_mods_seguidas = 0
 	limpiar_menu()
-	var datos = PROXIMAS.get(idioma, PROXIMAS["en"])
-	crear_etiqueta_menu(datos["titulo"], 48, Color(0, 0.6, 1))
-	if datos["puntos"].is_empty():
-		crear_etiqueta_menu(datos["pronto"], 28, Color(0.6, 0.6, 0.6))
-	for punto in datos["puntos"]:
-		var l = crear_etiqueta_menu("• " + punto, 24, Color(1, 1, 1))
-		l.custom_minimum_size = Vector2(900, 0)
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var volver = crear_boton_en(menu_caja, t("back"), 240, 60, 30)
+	menu_caja.add_theme_constant_override("separation", 10)
+
+	var es = idioma == "es"
+	var en = idioma == "en"
+	var titulo = "PRÓXIMAS ACTUALIZACIONES" if es else ("UPCOMING UPDATES" if en else "ПЛАНЫ ОБНОВЛЕНИЙ")
+	crear_etiqueta_menu(titulo, 42, Color(0, 0.6, 1))
+
+	var subtitulo = "Hoja de ruta de The Blue Door" if es else ("The Blue Door development roadmap" if en else "План развития The Blue Door")
+	crear_etiqueta_menu(subtitulo, 18, Color(0.65, 0.7, 0.75))
+
+	var scroll = ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(900, 390)
+	scroll.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	menu_caja.add_child(scroll)
+
+	var contenido = VBoxContainer.new()
+	contenido.custom_minimum_size.x = 860
+	contenido.add_theme_constant_override("separation", 12)
+	scroll.add_child(contenido)
+
+
+	var secciones = []
+	if es:
+		secciones = [
+			{"titulo": "ESTADO ACTUAL — BETA 5.1.x", "items": [
+				"Versión actual: Beta 5.1.3",
+				"Mejoras en el movimiento y la inteligencia artificial de los bots",
+				"Navegación independiente y transiciones entre niveles",
+				"Mejoras de colisiones, movimiento y estabilidad",
+				"Optimizaciones de rendimiento y mejoras visuales",
+				"Compatibilidad multijugador y estabilidad de cuentas",
+				"Algunas funciones todavía necesitan desarrollo y pruebas"
+			]},
+			{"titulo": "BETA 5.2.0 — MEJORAS DE JUGABILIDAD", "items": [
+				"Comportamiento más avanzado de los bots",
+				"Mejor navegación y movimiento",
+				"Transiciones entre niveles mejoradas",
+				"Detalles adicionales de jugabilidad",
+				"Corrección general de errores",
+				"Mejoras de interfaz"
+			]},
+			{"titulo": "BETA 5.3.0 — ACTUALIZACIÓN VISUAL Y ANIMACIONES", "items": [
+				"Nuevas animaciones de interfaz",
+				"Transiciones mejoradas",
+				"Efectos visuales adicionales",
+				"Mejor respuesta visual durante las partidas",
+				"Mejoras generales de presentación"
+			]},
+			{"titulo": "BETA 5.4.0 — MEJORAS MULTIJUGADOR", "items": [
+				"Mayor estabilidad del multijugador",
+				"Sincronización mejorada",
+				"Mejor interacción entre jugadores",
+				"Optimizaciones de conexión y red",
+				"Corrección de errores multijugador"
+			]},
+			{"titulo": "BETA 5.5.0 — EXPANSIÓN DE JUGABILIDAD", "items": [
+				"Funciones adicionales de juego",
+				"Más desafíos",
+				"Nuevas mecánicas",
+				"Mejoras en los sistemas de progresión",
+				"Optimizaciones adicionales"
+			]},
+			{"titulo": "BETA 5.8.9 — ESTABILIDAD Y PULIDO", "items": [
+				"Corrección de errores críticos pendientes",
+				"Mejor rendimiento general",
+				"Pulido de animaciones e interfaz",
+				"Mejoras de compatibilidad",
+				"Revisión de los sistemas existentes",
+				"Preparación para la siguiente etapa"
+			]},
+			{"titulo": "VERSIONES INTERMEDIAS", "items": [
+				"5.1.4 — Correcciones menores de errores",
+				"5.1.5 — Mejoras adicionales de estabilidad",
+				"5.1.6 — Correcciones de navegación",
+				"5.2.1 — Mejoras posteriores a Beta 5.2.0",
+				"5.2.2 — Correcciones y optimizaciones adicionales",
+				"También pueden existir versiones internas"
+			]},
+			{"titulo": "RETRASOS Y CAMBIOS DE DESARROLLO", "items": [
+				"Las fechas de lanzamiento son estimaciones",
+				"Los errores inesperados pueden retrasar una versión",
+				"Los problemas de red y rendimiento requieren pruebas",
+				"Las funciones incompletas pueden aplazarse o modificarse",
+				"Un retraso no significa que el proyecto esté abandonado",
+				"Se prioriza la estabilidad antes que publicar funciones incompletas"
+			]},
+			{"titulo": "HOTFIXES Y CORRECCIÓN DE ERRORES", "items": [
+				"Correcciones urgentes fuera del calendario previsto",
+				"Problemas de inicio de sesión y registro",
+				"Protección y estabilidad de datos de cuentas",
+				"Errores de conexión multijugador",
+				"Correcciones de comportamiento de bots",
+				"Problemas de jugabilidad e interfaz"
+			]},
+			{"titulo": "SISTEMA DE VERSIONES", "items": [
+				"Formato: Major.Minor.Patch",
+				"5.0.0 — Nueva etapa principal",
+				"5.1.0 — Nueva actualización de desarrollo",
+				"5.1.1 — Correcciones y errores",
+				"5.1.2 — Mejoras adicionales",
+				"5.2.0 — Nueva etapa de desarrollo",
+				"El número puede cambiar según el contenido de cada actualización"
+			]},
+			{"titulo": "BETA-PRE 1.2.0 — LAUNCHER Y VERSIONES", "items": [
+				"Launcher mejorado",
+				"Selector de versiones",
+				"Gestión de actualizaciones",
+				"Instalación más sencilla",
+				"Mejor organización del proyecto",
+				"Etapa futura sin fecha de lanzamiento garantizada"
+			]},
+			{"titulo": "PRINCIPIOS DE DESARROLLO", "items": [
+				"Estabilidad antes que nuevas funciones",
+				"Conservar el multijugador existente",
+				"Proteger cuentas y datos guardados",
+				"Mejorar el rendimiento",
+				"Corregir errores reportados",
+				"Introducir funciones progresivamente",
+				"Probar los cambios importantes antes de publicarlos"
+			]},
+			{"titulo": "AVISO IMPORTANTE", "items": [
+				"Este roadmap puede cambiar durante el desarrollo",
+				"Las funciones pueden modificarse, retrasarse o eliminarse",
+				"Algunas versiones pueden omitirse o reemplazarse",
+				"No todas las funciones planeadas están garantizadas",
+				"Se prioriza un juego estable y funcional"
+			]}
+		]
+	elif en:
+		secciones = [
+			{"titulo": "CURRENT STATUS — BETA 5.1.x", "items": [
+				"Current version: Beta 5.1.3",
+				"Bot movement and artificial intelligence improvements",
+				"Independent navigation and level transitions",
+				"Collision, movement and stability improvements",
+				"Performance optimizations and visual improvements",
+				"Multiplayer compatibility and account stability",
+				"Some features still require development and testing"
+			]},
+			{"titulo": "BETA 5.2.0 — GAMEPLAY IMPROVEMENTS", "items": [
+				"More advanced bot behavior",
+				"Better navigation and movement",
+				"Improved level transitions",
+				"Additional gameplay details",
+				"General bug fixes",
+				"Interface improvements"
+			]},
+			{"titulo": "BETA 5.3.0 — VISUAL AND ANIMATION UPDATE", "items": [
+				"New interface animations",
+				"Improved transitions",
+				"Additional visual effects",
+				"Better gameplay feedback",
+				"General presentation improvements"
+			]},
+			{"titulo": "BETA 5.4.0 — MULTIPLAYER IMPROVEMENTS", "items": [
+				"Improved multiplayer stability",
+				"Better synchronization",
+				"Improved player interaction",
+				"Connection and network optimizations",
+				"General multiplayer bug fixes"
+			]},
+			{"titulo": "BETA 5.5.0 — GAMEPLAY EXPANSION", "items": [
+				"Additional gameplay features",
+				"More challenges",
+				"New mechanics",
+				"Improved progression systems",
+				"Further optimization"
+			]},
+			{"titulo": "BETA 5.8.9 — STABILITY AND POLISH", "items": [
+				"Fix remaining critical bugs",
+				"Improve overall performance",
+				"Polish animations and interface",
+				"Improve compatibility",
+				"Review existing systems",
+				"Prepare for the next development stage"
+			]},
+			{"titulo": "INTERMEDIATE VERSIONS", "items": [
+				"5.1.4 — Minor bug fixes",
+				"5.1.5 — Additional stability improvements",
+				"5.1.6 — Navigation corrections",
+				"5.2.1 — Improvements after Beta 5.2.0",
+				"5.2.2 — Additional fixes and optimizations",
+				"Some versions may only be used internally"
+			]},
+			{"titulo": "DELAYS AND DEVELOPMENT CHANGES", "items": [
+				"Release dates are estimates",
+				"Unexpected bugs may delay an update",
+				"Network and performance issues require testing",
+				"Incomplete features may be postponed or changed",
+				"A delay does not mean the project is abandoned",
+				"Stability takes priority over unfinished releases"
+			]},
+			{"titulo": "HOTFIXES AND BUG FIXES", "items": [
+				"Emergency fixes outside the original schedule",
+				"Login and registration corrections",
+				"Account data protection and stability",
+				"Multiplayer connection fixes",
+				"Bot behavior corrections",
+				"Gameplay and interface fixes"
+			]},
+			{"titulo": "VERSION NUMBERING", "items": [
+				"Format: Major.Minor.Patch",
+				"5.0.0 — Major development stage",
+				"5.1.0 — New development update",
+				"5.1.1 — Bug fixes and corrections",
+				"5.1.2 — Additional improvements",
+				"5.2.0 — New development stage",
+				"Version numbers may change depending on update scope"
+			]},
+			{"titulo": "BETA-PRE 1.2.0 — LAUNCHER AND VERSIONS", "items": [
+				"Improved launcher",
+				"Version selection",
+				"Update management",
+				"Better installation experience",
+				"Improved project organization",
+				"Future stage with no guaranteed release date"
+			]},
+			{"titulo": "DEVELOPMENT PRINCIPLES", "items": [
+				"Stability before new features",
+				"Preserve existing multiplayer functionality",
+				"Protect accounts and saved data",
+				"Improve performance",
+				"Fix reported bugs",
+				"Introduce features progressively",
+				"Test important changes before public releases"
+			]},
+			{"titulo": "IMPORTANT NOTICE", "items": [
+				"This roadmap may change during development",
+				"Features may be modified, postponed or removed",
+				"Some versions may be skipped or replaced",
+				"Not every planned feature is guaranteed",
+				"A stable and functional game comes first"
+			]}
+		]
+	else:
+		secciones = [
+			{"titulo": "ТЕКУЩИЙ СТАТУС — BETA 5.1.x", "items": [
+				"Текущая версия: Beta 5.1.3",
+				"Улучшение движения и искусственного интеллекта ботов",
+				"Независимая навигация и переходы между уровнями",
+				"Улучшение столкновений, движения и стабильности",
+				"Оптимизация производительности и визуальные улучшения",
+				"Совместимость мультиплеера и стабильность аккаунтов",
+				"Некоторые функции всё ещё требуют разработки и тестирования"
+			]},
+			{"titulo": "BETA 5.2.0 — УЛУЧШЕНИЕ ИГРОВОГО ПРОЦЕССА", "items": [
+				"Более продвинутое поведение ботов",
+				"Улучшенная навигация и движение",
+				"Улучшенные переходы между уровнями",
+				"Дополнительные игровые детали",
+				"Общее исправление ошибок",
+				"Улучшения интерфейса"
+			]},
+			{"titulo": "BETA 5.3.0 — ВИЗУАЛЬНОЕ ОБНОВЛЕНИЕ И АНИМАЦИИ", "items": [
+				"Новые анимации интерфейса",
+				"Улучшенные переходы",
+				"Дополнительные визуальные эффекты",
+				"Улучшенная обратная связь во время игры",
+				"Общее улучшение оформления"
+			]},
+			{"titulo": "BETA 5.4.0 — УЛУЧШЕНИЯ МУЛЬТИПЛЕЕРА", "items": [
+				"Повышение стабильности мультиплеера",
+				"Улучшенная синхронизация",
+				"Лучшее взаимодействие игроков",
+				"Оптимизация соединения и сети",
+				"Исправление ошибок мультиплеера"
+			]},
+			{"titulo": "BETA 5.5.0 — РАСШИРЕНИЕ ИГРОВОГО ПРОЦЕССА", "items": [
+				"Дополнительные игровые функции",
+				"Больше испытаний",
+				"Новые механики",
+				"Улучшение системы прогресса",
+				"Дополнительная оптимизация"
+			]},
+			{"titulo": "BETA 5.8.9 — СТАБИЛЬНОСТЬ И ПОЛИРОВКА", "items": [
+				"Исправление оставшихся критических ошибок",
+				"Улучшение общей производительности",
+				"Доработка анимаций и интерфейса",
+				"Улучшение совместимости",
+				"Проверка существующих систем",
+				"Подготовка к следующему этапу разработки"
+			]},
+			{"titulo": "ПРОМЕЖУТОЧНЫЕ ВЕРСИИ", "items": [
+				"5.1.4 — Небольшие исправления ошибок",
+				"5.1.5 — Дополнительное повышение стабильности",
+				"5.1.6 — Исправления навигации",
+				"5.2.1 — Улучшения после Beta 5.2.0",
+				"5.2.2 — Дополнительные исправления и оптимизация",
+				"Некоторые версии могут использоваться только внутри проекта"
+			]},
+			{"titulo": "ЗАДЕРЖКИ И ИЗМЕНЕНИЯ РАЗРАБОТКИ", "items": [
+				"Даты выхода являются предварительными",
+				"Неожиданные ошибки могут задержать обновление",
+				"Проблемы сети и производительности требуют тестирования",
+				"Незавершённые функции могут быть отложены или изменены",
+				"Задержка не означает отказ от проекта",
+				"Стабильность важнее выпуска незавершённых функций"
+			]},
+			{"titulo": "HOTFIX И ИСПРАВЛЕНИЯ ОШИБОК", "items": [
+				"Срочные исправления вне первоначального графика",
+				"Исправления входа и регистрации",
+				"Защита данных аккаунтов и стабильность",
+				"Исправления подключения мультиплеера",
+				"Исправления поведения ботов",
+				"Исправления игрового процесса и интерфейса"
+			]},
+			{"titulo": "НУМЕРАЦИЯ ВЕРСИЙ", "items": [
+				"Формат: Major.Minor.Patch",
+				"5.0.0 — Основной этап разработки",
+				"5.1.0 — Новое обновление разработки",
+				"5.1.1 — Исправления ошибок",
+				"5.1.2 — Дополнительные улучшения",
+				"5.2.0 — Новый этап разработки",
+				"Номер версии может меняться в зависимости от масштаба обновления"
+			]},
+			{"titulo": "BETA-PRE 1.2.0 — LAUNCHER И ВЕРСИИ", "items": [
+				"Улучшенный лаунчер",
+				"Выбор версий",
+				"Управление обновлениями",
+				"Упрощённая установка",
+				"Улучшенная организация проекта",
+				"Будущий этап без гарантированной даты выхода"
+			]},
+			{"titulo": "ПРИНЦИПЫ РАЗРАБОТКИ", "items": [
+				"Стабильность важнее новых функций",
+				"Сохранение существующего мультиплеера",
+				"Защита аккаунтов и сохранённых данных",
+				"Улучшение производительности",
+				"Исправление сообщённых ошибок",
+				"Постепенное добавление новых функций",
+				"Тестирование важных изменений перед выпуском"
+			]},
+			{"titulo": "ВАЖНОЕ УВЕДОМЛЕНИЕ", "items": [
+				"Этот план может измениться в процессе разработки",
+				"Функции могут быть изменены, отложены или удалены",
+				"Некоторые версии могут быть пропущены или заменены",
+				"Не все запланированные функции гарантированы",
+				"Приоритет — стабильная и функциональная игра"
+			]}
+		]
+
+	for seccion in secciones:
+		var encabezado = Label.new()
+		encabezado.text = seccion["titulo"]
+		encabezado.add_theme_font_size_override("font_size", 22)
+		encabezado.modulate = Color(0.25, 0.7, 1.0)
+		encabezado.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		contenido.add_child(encabezado)
+
+		for punto in seccion["items"]:
+			var linea = Label.new()
+			linea.text = "• " + punto
+			linea.add_theme_font_size_override("font_size", 17)
+			linea.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			linea.custom_minimum_size.x = 830
+			contenido.add_child(linea)
+
+	var boton_github_texto = "VER ROADMAP COMPLETO EN GITHUB" if es else ("VIEW FULL ROADMAP ON GITHUB" if en else "ОТКРЫТЬ ROADMAP НА GITHUB")
+	var boton_github = crear_boton_en(menu_caja, boton_github_texto, 420, 52, 20)
+	boton_github.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	boton_github.pressed.connect(_abrir_roadmap_github)
+
+	var volver_texto = t("back")
+	var volver = crear_boton_en(menu_caja, volver_texto, 240, 52, 28)
 	volver.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	volver.pressed.connect(mostrar_pantalla_principal)
 	volver.grab_focus.call_deferred()
+
+
+func _abrir_roadmap_github():
+	OS.shell_open(ROADMAP_URL)
 
 
 # Click en la puerta azul del menú: logro "Door" (solo la primera vez)
@@ -3011,6 +3432,9 @@ func mp_refrescar_lobby():
 		nom.text = str(mp.nombres[id]) + ("  (" + t("mp_you") + ")" if id == yo else "")
 		nom.add_theme_font_size_override("font_size", 28)
 		nom.modulate = mp_color(id)
+		# Centrar el texto dentro del espacio reservado para el nombre.
+		# Así el efecto visual coincide con el centro del texto, no con su borde izquierdo.
+		nom.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		nom.custom_minimum_size = Vector2(300, 0)
 		fila.add_child(nom)
 		if jugadores_nuevos.has(id):
@@ -3616,6 +4040,8 @@ func pvp_hay_equipos() -> bool:
 
 
 func pvp_aplicar_impacto(victima: int, tirador: int, serial: int, hp: int):
+	if victima == multiplayer.get_unique_id():
+		mostrar_flash_visual(Color(1.0, 0.16, 0.16), 0.12)
 	pvp_quitar_bala(tirador, serial)
 	mp.hp[victima] = hp
 	if hp <= 0 and mp.vivo.get(victima, true) and not mp.caido.has(victima):
@@ -3894,10 +4320,21 @@ func pvp_actualizar_fantasmas(delta):
 		g.modulate = Color(1, 0.5, 0.5, 0.6) if mp.caido.has(id) else Color(1, 1, 1, 1)
 		if visible_:
 			var objetivo: Vector2 = mp.pos[id]
+			var posicion_anterior: Vector2 = g.position
 			if g.position.distance_to(objetivo) > 200.0:
 				g.position = objetivo
 			else:
 				g.position = g.position.lerp(objetivo, clampf(delta * 14.0, 0.0, 1.0))
+			# Animación sutil exclusiva de bots: inclinación y compresión al desplazarse.
+			# No altera colisiones, velocidad, posición de red ni el aspecto de jugadores reales.
+			if int(id) < 0 and g.get_child_count() > 0 and g.get_child(0) is Sprite2D:
+				var sprite_bot := g.get_child(0) as Sprite2D
+				var desplazamiento: Vector2 = g.position - posicion_anterior
+				var inclinacion = clampf(desplazamiento.y * 0.004, -0.10, 0.10)
+				sprite_bot.rotation = lerpf(sprite_bot.rotation, inclinacion, clampf(delta * 9.0, 0.0, 1.0))
+				var compresion = 1.0 + minf(desplazamiento.length() * 0.0007, 0.025)
+				var escala_base = escala_personaje()
+				sprite_bot.scale = Vector2(escala_base.x * compresion, escala_base.y / compresion)
 	for id in mp_fantasmas.keys():
 		if not mp.nombres.has(id):
 			mp_fantasmas[id].queue_free()
@@ -3912,6 +4349,14 @@ func pvp_actualizar_fantasmas(delta):
 var bots_sim = {}
 var bot_tick = 0
 var bot_serial = 0
+# Mapas de navegación completos por nivel/intento para que cada bot planifique rutas.
+var bots_mapas_nav: Dictionary = {}
+# Metadatos capturados junto con cada mapa; evita reutilizar puerta/spawn globales de otro nivel.
+var bots_datos_nivel: Dictionary = {}
+# Evita lanzar varias capturas simultáneas del mismo nivel.
+var bots_mapas_cacheando: Dictionary = {}
+# Dificultad global de los bots de carrera: easy, medium o hard.
+var bots_dificultad: String = "medium"
 
 
 # Solo el host: llena todos los huecos libres de la sala con bots. Devuelve el texto para la consola.
@@ -3936,6 +4381,37 @@ func mp_llenar_bots() -> String:
 
 # Teletransporta la progresión simulada de un bot durante una carrera RACE.
 # El host es la autoridad de bots_sim; los clientes reciben el nuevo estado por mp_bot_estado.
+# Devuelve el punto de aparición real que usa el jugador en el nivel actual.
+# Los bots de carrera reutilizan esta posición para no aparecer desplazados hacia arriba.
+func bot_carrera_punto_spawn(_id: int = 0, nivel: int = -1, intento: int = -1) -> Vector2:
+	# El spawn de un nivel ya visitado se toma de su captura, nunca de spawn_libre global.
+	var n = nivel if nivel > 0 else nivel_actual
+	var it = intento if intento >= 0 else mp_intento
+	var datos: Dictionary = bots_datos_nivel.get(bot_carrera_clave_mapa(n, it), {})
+	if datos.has("spawn"):
+		return datos["spawn"]
+	# Solo se permite el spawn global para el nivel que está realmente cargado.
+	if n == nivel_actual and spawn_libre != Vector2.ZERO:
+		return spawn_libre
+	return Vector2(96.0, 5.0 * tamaño_bloque + 32.0)
+
+
+func bot_carrera_puerta_nivel(nivel: int, intento: int) -> Vector2:
+	var datos: Dictionary = bots_datos_nivel.get(bot_carrera_clave_mapa(nivel, intento), {})
+	if datos.has("puerta"):
+		return datos["puerta"]
+	# No usar la puerta global si pertenece a otro nivel.
+	if nivel == nivel_actual and is_instance_valid(puerta):
+		return puerta.position
+	return Vector2(1120.0, 160.0)
+
+
+func bot_carrera_carril_y(id: int) -> float:
+	# Ocho carriles verticales estables para que las rutas se abran desde el spawn común.
+	var carriles = [84.0, 152.0, 220.0, 288.0, 356.0, 424.0, 492.0, 560.0]
+	return float(carriles[posmod(absi(id) - 1, carriles.size())])
+
+
 func mp_tp_bot(id: int, nivel: int):
 	if not mp.get("host", false) or not mp.get("en_carrera", false) or mp.get("pvp", false):
 		return false
@@ -3943,16 +4419,22 @@ func mp_tp_bot(id: int, nivel: int):
 		return false
 	if not bots_sim.has(id):
 		# Por si el comando llega justo al iniciar la carrera, crea el estado RACE del bot.
-		bots_sim[id] = {"mod": "base", "mira": 0.0, "nivel": 1, "t": 0.0, "dur": randf_range(16.0, 32.0)}
+		bots_sim[id] = {"mod": "base", "mira": 0.0, "nivel": 1, "t": 0.0, "dur": randf_range(16.0, 32.0), "patron": ["zigzag", "escalador", "cauto", "erratico"][randi() % 4], "fase": randf_range(0.0, TAU), "cambio": randf_range(0.5, 1.4), "objetivo_y": bot_carrera_punto_spawn(id).y, "sentido": [-1.0, 1.0][randi() % 2]}
 	var b: Dictionary = bots_sim[id]
+	var spawn_tp = bot_carrera_punto_spawn(id)
 	b["nivel"] = nivel
+	b["intento_nivel"] = mp_intento
+	b["nivel_pos"] = nivel
 	b["t"] = 0.0
-	b["dur"] = randf_range(16.0, 32.0)
+	b["pos"] = spawn_tp
+	b["spawn_y"] = spawn_tp.y
+	b["objetivo_y"] = bot_carrera_carril_y(id)
+	b["atascado"] = 0.0
+	b["cambio"] = randf_range(0.8, 1.5)
 	bots_sim[id] = b
 	mp.progreso[id] = nivel
 	mp.intentos[id] = 0
-	var f = 0.0
-	mp.pos[id] = Vector2(96.0 + f * 960.0, 320.0)
+	mp.pos[id] = spawn_tp
 	mp_guardar_aspecto(id, "", str(b.get("mod", "base")), float(b.get("mira", 0.0)))
 	mp_bot_estado.rpc(id, nivel, 0, mp.pos[id], str(b.get("mod", "base")), float(b.get("mira", 0.0)))
 	mp_actualizar_hud()
@@ -3988,6 +4470,9 @@ func mp_pos_de(id) -> Vector2:
 
 func bots_iniciar():
 	bots_sim = {}
+	bots_mapas_nav.clear()
+	bots_datos_nivel.clear()
+	bots_mapas_cacheando.clear()
 	bot_tick = 0
 	if not mp.get("host", false):
 		return
@@ -3999,7 +4484,8 @@ func bots_iniciar():
 				"inv": 0.0, "hp": PVP_HP, "lado": 1.0, "t_lado": randf_range(1.0, 2.0)}
 			mp.pos[id] = pvp_punto(id)
 		else:
-			bots_sim[id] = {"mod": ["base", "ilp", "ily", "ilg", "ilb", "ils"][randi() % 6], "mira": 0.0, "nivel": 1, "t": 0.0, "dur": randf_range(16.0, 32.0)}
+			var spawn_bot = bot_carrera_punto_spawn(int(id))
+			bots_sim[id] = {"mod": ["base", "ilp", "ily", "ilg", "ilb", "ils"][randi() % 6], "mira": 0.0, "nivel": 1, "intento_nivel": mp_intento, "t": 0.0, "dur": randf_range(16.0, 32.0), "pos": spawn_bot, "spawn_y": spawn_bot.y, "patron": ["zigzag", "escalador", "cauto", "erratico"][randi() % 4], "fase": randf_range(0.0, TAU), "cambio": randf_range(0.5, 1.4), "objetivo_y": bot_carrera_carril_y(int(id)), "sentido": [-1.0, 1.0][randi() % 2], "ruta": [], "ruta_t": 0.0, "atascado": 0.0}
 			mp.progreso[id] = 1
 			mp.intentos[id] = 0
 
@@ -4030,20 +4516,381 @@ func mp_bot_estado(id: int, nivel: int, intento: int, p: Vector2, mod: String = 
 	mp.pos[id] = p
 
 
-# RACE: el bot cruza cada nivel en 16 a 32 s y llega a la meta como un jugador más
-func bot_carrera(id, b: Dictionary, delta):
-	b["t"] += delta
-	var f = clampf(float(b["t"]) / float(b["dur"]), 0.0, 1.0)
-	mp.progreso[id] = int(b["nivel"])
+# Construye una representación navegable de TODO el nivel cargado. Se guarda por
+# nivel e intento: los bots que van por detrás reutilizan el mapa que ya recorrió el host.
+func bot_carrera_clave_mapa(nivel: int, intento: int) -> String:
+	return "%d:%d" % [nivel, intento]
+
+
+func bot_carrera_cachear_mapa(nivel: int, intento: int) -> void:
+	if not mp.get("en_carrera", false) or mp.get("pvp", false):
+		return
+	var clave = bot_carrera_clave_mapa(nivel, intento)
+	# Si ya existe un mapa y sus metadatos, no se vuelve a consultar el mundo.
+	if bots_mapas_nav.has(clave) and bots_datos_nivel.has(clave):
+		return
+	if bots_mapas_cacheando.has(clave):
+		return
+	bots_mapas_cacheando[clave] = true
+	# Los bloques del juego miden 64 px. Una cuadrícula de 32 px da dos
+	# celdas por bloque y evita el desfase de la cuadrícula anterior de 24 px.
+	# Se reintenta la captura porque las colisiones se incorporan al mundo físico
+	# después de que termina la generación del nivel.
+	for reintento in range(8):
+		await get_tree().physics_frame
+		var grid = AStarGrid2D.new()
+		grid.region = Rect2i(0, 0, 36, 20)
+		grid.cell_size = Vector2(32.0, 32.0)
+		grid.offset = Vector2(16.0, 16.0)
+		grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+		grid.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+		grid.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+		grid.update()
+		var mundo = get_world_2d()
+		if mundo == null:
+			bots_mapas_cacheando.erase(clave)
+			return
+		var forma = CircleShape2D.new()
+		forma.radius = 14.0
+		var consulta = PhysicsShapeQueryParameters2D.new()
+		consulta.shape = forma
+		consulta.collision_mask = 0xFFFFFFFF
+		consulta.collide_with_bodies = true
+		consulta.collide_with_areas = true
+		consulta.exclude = []
+		if is_instance_valid(jugador):
+			consulta.exclude.append(jugador.get_rid())
+		if is_instance_valid(puerta):
+			consulta.exclude.append(puerta.get_rid())
+		var estado = mundo.direct_space_state
+		for y in range(20):
+			for x in range(36):
+				var celda = Vector2i(x, y)
+				var centro = grid.get_point_position(celda)
+				if centro.x < 16.0 or centro.x > 1136.0 or centro.y < 16.0 or centro.y > 624.0:
+					grid.set_point_solid(celda, true)
+					continue
+				consulta.transform = Transform2D(0.0, centro)
+				if not estado.intersect_shape(consulta, 1).is_empty():
+					grid.set_point_solid(celda, true)
+		var spawn_capturado = spawn_libre if spawn_libre != Vector2.ZERO else Vector2(96.0, 5.0 * tamaño_bloque + 32.0)
+		var puerta_capturada = puerta.position if is_instance_valid(puerta) else Vector2(1120.0, 160.0)
+		var inicio = bot_carrera_celda_libre_cercana(grid, spawn_capturado, 7)
+		var meta = bot_carrera_celda_libre_cercana(grid, puerta_capturada + Vector2(-28.0, 0.0), 9)
+		# No se guarda un mapa incompleto: los bots necesitan una conexión real
+		# entre el spawn y la entrada de la puerta para poder salir del nivel.
+		if inicio.x >= 0 and meta.x >= 0:
+			var camino_prueba = grid.get_id_path(inicio, meta, false)
+			if not camino_prueba.is_empty():
+				bots_mapas_nav[clave] = grid
+				print("[BOTS] Mapa listo: nivel %d, intento %d; ruta válida de %d celdas." % [nivel, intento, camino_prueba.size()])
+				bots_datos_nivel[clave] = {
+					"nivel": nivel,
+					"intento": intento,
+					"puerta": puerta_capturada,
+					"spawn": spawn_capturado
+				}
+				while bots_mapas_nav.size() > 50:
+					var vieja = bots_mapas_nav.keys()[0]
+					bots_mapas_nav.erase(vieja)
+					bots_datos_nivel.erase(vieja)
+				bots_mapas_cacheando.erase(clave)
+				return
+	# Si el mapa aún no conecta spawn y puerta, se deja sin guardar para que
+	# los bots esperen y el siguiente intento vuelva a capturar las colisiones.
+	print("[BOTS] Mapa pendiente: nivel %d, intento %d; no se encontró ruta completa." % [nivel, intento])
+	bots_mapas_cacheando.erase(clave)
+
+
+func bot_carrera_celda_libre_cercana(grid: AStarGrid2D, posicion: Vector2, radio_max: int = 7) -> Vector2i:
+	var base = bot_carrera_id_celda(grid, posicion)
+	for radio in range(radio_max + 1):
+		for oy in range(-radio, radio + 1):
+			for ox in range(-radio, radio + 1):
+				var prueba = base + Vector2i(ox, oy)
+				if grid.is_in_boundsv(prueba) and not grid.is_point_solid(prueba):
+					return prueba
+	return Vector2i(-1, -1)
+
+
+func bot_carrera_id_celda(grid: AStarGrid2D, p: Vector2) -> Vector2i:
+	# El offset se fija en media celda (16 px), así cada punto queda centrado
+	# dentro de su bloque virtual de 32 px.
+	var local = (p - grid.offset) / grid.cell_size
+	return Vector2i(roundi(local.x), roundi(local.y))
+
+
+func bot_carrera_trayecto_grid_libre(grid: AStarGrid2D, origen: Vector2, destino: Vector2) -> bool:
+	# La ruta se valida contra EL MAPA DEL BOT, no contra las colisiones del
+	# nivel que tenga cargado el jugador en este momento.
+	var distancia = origen.distance_to(destino)
+	var pasos = maxi(1, int(ceil(distancia / 8.0)))
+	for i in range(1, pasos + 1):
+		var punto = origen.lerp(destino, float(i) / float(pasos))
+		var celda = bot_carrera_id_celda(grid, punto)
+		if not grid.is_in_boundsv(celda) or grid.is_point_solid(celda):
+			return false
+	return true
+
+
+func bot_carrera_posicion_libre(p: Vector2) -> bool:
+	if p.x < 24.0 or p.x > 1128.0 or p.y < 42.0 or p.y > 598.0:
+		return false
+	var mundo = get_world_2d()
+	if mundo == null:
+		return true
+	var forma = CircleShape2D.new()
+	forma.radius = 13.0
+	var consulta = PhysicsShapeQueryParameters2D.new()
+	consulta.shape = forma
+	consulta.transform = Transform2D(0.0, p)
+	consulta.collision_mask = 0xFFFFFFFF
+	consulta.collide_with_bodies = true
+	consulta.collide_with_areas = true
+	consulta.exclude = []
+	if is_instance_valid(jugador):
+		consulta.exclude.append(jugador.get_rid())
+	if is_instance_valid(puerta):
+		consulta.exclude.append(puerta.get_rid())
+	return mundo.direct_space_state.intersect_shape(consulta, 1).is_empty()
+
+
+# Cada bot conserva un estilo, pero decide con anticipación un carril de llegada.
+# El cambio de altura es deliberado y lento; no se sortea una dirección cada frame.
+func bot_carrera_actualizar_patron(id: int, b: Dictionary, delta: float, spawn_y: float) -> float:
+	b["fase"] = float(b.get("fase", 0.0)) + delta
+	b["cambio"] = float(b.get("cambio", 2.0)) - delta
+	var patron = str(b.get("patron", "cauto"))
+	var objetivo = float(b.get("objetivo_y", spawn_y))
+	var dificultad = bots_dificultad.to_lower()
+	if float(b["cambio"]) <= 0.0:
+		var sentido = float(b.get("sentido", 1.0))
+		if dificultad == "hard":
+			# Difícil: cada bot conserva un carril propio. No cambia de altura
+			# constantemente, evitando que oscile entre paredes o se amontone.
+			var carriles_hard = [96.0, 164.0, 232.0, 300.0, 368.0, 436.0, 504.0, 552.0]
+			var indice_hard = posmod(absi(id) - 1, carriles_hard.size())
+			objetivo = carriles_hard[indice_hard]
+		elif dificultad == "easy":
+			# Fácil: mantiene carriles amplios y cambia de plan pocas veces.
+			objetivo = spawn_y + ([-65.0, 0.0, 65.0][randi() % 3])
+		else:
+			match patron:
+				"zigzag":
+					sentido *= -1.0
+					objetivo = spawn_y + sentido * 125.0
+				"escalador":
+					objetivo = 90.0 if sentido < 0.0 else 540.0
+					sentido *= -1.0
+				"cauto":
+					objetivo = spawn_y + ([-90.0, 0.0, 90.0][randi() % 3])
+				"erratico":
+					objetivo = [100.0, 220.0, 360.0, 500.0][randi() % 4]
+		b["sentido"] = sentido
+		b["objetivo_y"] = clampf(objetivo, 65.0, 570.0)
+		if dificultad == "easy":
+			b["cambio"] = randf_range(6.0, 8.0)
+		elif dificultad == "hard":
+			# Mantiene su carril durante bastante tiempo; solo reevalúa si se atasca.
+			b["cambio"] = randf_range(10.0, 14.0)
+		else:
+			b["cambio"] = randf_range(3.0, 5.0)
+	return float(b["objetivo_y"])
+
+
+# Navegación A*: el bot conoce las zonas libres del nivel entero y sigue una ruta
+# de celdas. Mantiene la misma velocidad configurada para el jugador.
+func bot_carrera_registrar_puerta(id: int, b: Dictionary, nivel_bot: int, pos: Vector2) -> bool:
+	# La puerta es un Area2D, no un cuerpo físico del bot. Por eso la llegada
+	# se confirma por proximidad a su zona real, sin exigir entrar en un píxel exacto.
+	var intento_bot = int(b.get("intento_nivel", mp_intento))
+	var puerta_pos: Vector2 = bot_carrera_puerta_nivel(nivel_bot, intento_bot)
+	var dentro_x = pos.x >= puerta_pos.x - 62.0 and pos.x <= puerta_pos.x + 54.0
+	var dentro_y = absf(pos.y - puerta_pos.y) <= 58.0
+	if not (dentro_x and dentro_y):
+		return false
+	if nivel_bot >= int(mp.meta):
+		bots_sim.erase(id)
+		mp_registrar_llegada(id, Time.get_ticks_msec() - int(mp.t0))
+		return true
+	# La siguiente etapa usa su propio spawn capturado. Si el mapa todavía no existe,
+	# no se debe reutilizar el spawn/puerta del nivel anterior.
+	var clave_siguiente = bot_carrera_clave_mapa(nivel_bot + 1, int(b.get("intento_nivel", mp_intento)))
+	if not bots_datos_nivel.has(clave_siguiente):
+		if nivel_bot + 1 == nivel_actual and not bots_mapas_cacheando.has(clave_siguiente):
+			bot_carrera_cachear_mapa.call_deferred(nivel_bot + 1, int(b.get("intento_nivel", mp_intento)))
+		b["pos"] = pos
+		b["esperando_mapa"] = true
+		bots_sim[id] = b
+		mp.pos[id] = pos
+		return true
+	b["esperando_mapa"] = false
+	b["nivel"] = nivel_bot + 1
+	b["nivel_pos"] = -1
+	b["intento_nivel"] = mp_intento
+	b["ruta"] = []
+	b["ruta_t"] = 0.0
+	b["pos"] = bot_carrera_punto_spawn(int(id), nivel_bot + 1, int(b.get("intento_nivel", mp_intento)))
+	b["atascado"] = 0.0
+	b["spawn_y"] = b["pos"].y
+	b["objetivo_y"] = bot_carrera_carril_y(int(id))
+	bots_sim[id] = b
+	mp.progreso[id] = nivel_bot + 1
+	mp.pos[id] = b["pos"]
 	mp.intentos[id] = 0
-	mp.pos[id] = Vector2(96.0 + f * 960.0, 320.0 + sin(float(b["t"]) * 2.0) * 120.0)
-	if b["t"] >= b["dur"]:
-		b["t"] = 0.0
-		b["nivel"] += 1
-		b["dur"] = randf_range(16.0, 32.0)
-		if b["nivel"] > mp.meta:
-			bots_sim.erase(id)
-			mp_registrar_llegada(id, Time.get_ticks_msec() - int(mp.t0))
+	mp_actualizar_hud()
+	return true
+
+
+func bot_carrera(id, b: Dictionary, delta):
+	var nivel_bot = int(b.get("nivel", 1))
+	var intento_bot = int(b.get("intento_nivel", mp_intento))
+	mp.progreso[id] = nivel_bot
+	var pos: Vector2 = b.get("pos", bot_carrera_punto_spawn(int(id)))
+	if int(b.get("nivel_pos", -1)) != nivel_bot:
+		pos = bot_carrera_punto_spawn(int(id), nivel_bot, intento_bot)
+		b["nivel_pos"] = nivel_bot
+		b["spawn_y"] = pos.y
+		b["objetivo_y"] = bot_carrera_carril_y(int(id))
+		b["ruta"] = []
+		b["ruta_t"] = 0.0
+		b["atascado"] = 0.0
+	var puerta_pos: Vector2 = bot_carrera_puerta_nivel(nivel_bot, intento_bot)
+	# Si el bot ya alcanzó la zona de puerta, se registra antes de recalcular ruta.
+	if bot_carrera_registrar_puerta(int(id), b, nivel_bot, pos):
+		return
+	var clave = bot_carrera_clave_mapa(nivel_bot, intento_bot)
+	var grid: AStarGrid2D = bots_mapas_nav.get(clave)
+	# Espera al mapa real del nivel; nunca atraviesa un mapa aún no generado.
+	if grid == null:
+		if nivel_bot == nivel_actual and not bots_mapas_cacheando.has(clave):
+			bot_carrera_cachear_mapa.call_deferred(nivel_bot, intento_bot)
+		b["pos"] = pos
+		bots_sim[id] = b
+		mp.pos[id] = pos
+		return
+	var spawn_y = float(b.get("spawn_y", pos.y))
+	bot_carrera_actualizar_patron(int(id), b, delta, spawn_y)
+	b["ruta_t"] = float(b.get("ruta_t", 0.0)) - delta
+	var ruta: Array = b.get("ruta", [])
+	# Una ruta válida se conserva; solo se recalcula al terminarla o tras atasco real.
+	var necesita_ruta = (ruta.is_empty() and float(b.get("ruta_t", 0.0)) <= 0.0) or float(b.get("atascado", 0.0)) >= 1.35
+	if necesita_ruta:
+		var inicio = bot_carrera_id_celda(grid, pos)
+		var punto_entrada = puerta_pos + Vector2(-28.0, 0.0)
+		var indice_carril = posmod(absi(int(id)) - 1, 8)
+		var posiciones_x_easy = [650.0, 690.0, 730.0, 770.0, 810.0, 850.0, 890.0, 930.0]
+		var posiciones_x_medium = [620.0, 670.0, 720.0, 770.0, 820.0, 870.0, 920.0, 970.0]
+		var posiciones_x_hard = [610.0, 650.0, 690.0, 730.0, 770.0, 810.0, 850.0, 890.0]
+		var carril_x = posiciones_x_medium[indice_carril]
+		if bots_dificultad.to_lower() == "easy":
+			carril_x = posiciones_x_easy[indice_carril]
+		elif bots_dificultad.to_lower() == "hard":
+			carril_x = posiciones_x_hard[indice_carril]
+		var carril = bot_carrera_id_celda(grid, Vector2(carril_x, clampf(float(b.get("objetivo_y", spawn_y)), 72.0, 564.0)))
+		var meta = bot_carrera_id_celda(grid, punto_entrada)
+		# Ajusta inicio, waypoint y puerta a celdas transitables cercanas.
+		var inicio_ok = false
+		for radio in range(0, 7):
+			for oy in range(-radio, radio + 1):
+				for ox in range(-radio, radio + 1):
+					var prueba = inicio + Vector2i(ox, oy)
+					if grid.is_in_boundsv(prueba) and not grid.is_point_solid(prueba):
+						inicio = prueba
+						pos = grid.get_point_position(prueba)
+						inicio_ok = true
+						break
+				if inicio_ok: break
+			if inicio_ok: break
+		var carril_ok = false
+		for radio in range(0, 7):
+			for oy in range(-radio, radio + 1):
+				for ox in range(-radio, radio + 1):
+					var prueba = carril + Vector2i(ox, oy)
+					if grid.is_in_boundsv(prueba) and not grid.is_point_solid(prueba):
+						carril = prueba
+						carril_ok = true
+						break
+				if carril_ok: break
+			if carril_ok: break
+		var meta_ok = false
+		for radio in range(0, 9):
+			for oy in range(-radio, radio + 1):
+				for ox in range(-radio, radio + 1):
+					var prueba = meta + Vector2i(ox, oy)
+					if grid.is_in_boundsv(prueba) and not grid.is_point_solid(prueba):
+						meta = prueba
+						meta_ok = true
+						break
+				if meta_ok: break
+			if meta_ok: break
+		ruta = []
+		if inicio_ok and meta_ok:
+			# Primero intenta mantener la ruta individual por carril. Si el waypoint
+			# no conecta con la puerta, usa una ruta completa directa, nunca parcial.
+			var ids: Array[Vector2i] = []
+			if carril_ok and carril != inicio and pos.x < puerta_pos.x - 300.0:
+				var tramo_a = grid.get_id_path(inicio, carril, false)
+				var tramo_b = grid.get_id_path(carril, meta, false)
+				if not tramo_a.is_empty() and not tramo_b.is_empty():
+					ids.append_array(tramo_a)
+					if not tramo_b.is_empty():
+						if ids.size() > 0 and tramo_b[0] == ids[ids.size() - 1]:
+							tramo_b.pop_front()
+						ids.append_array(tramo_b)
+			if ids.is_empty():
+				ids = grid.get_id_path(inicio, meta, false)
+			for celda in ids:
+				ruta.append(grid.get_point_position(celda))
+		b["ruta"] = ruta
+		b["ruta_t"] = 2.5
+		b["atascado"] = 0.0
+	if ruta.is_empty():
+		# No retrocede: espera brevemente y vuelve a buscar un camino completo.
+		# El retroceso automático era el origen del vaivén frente a la puerta.
+		b["ruta"] = []
+		b["ruta_t"] = 0.45
+		b["atascado"] = float(b.get("atascado", 0.0)) + delta
+	else:
+		var objetivo: Vector2 = ruta[0]
+		while not ruta.is_empty() and pos.distance_to(objetivo) < 17.0:
+			ruta.pop_front()
+			if not ruta.is_empty(): objetivo = ruta[0]
+		if not ruta.is_empty():
+			var velocidad = float(velocidad_jugador)
+			if is_instance_valid(jugador) and jugador.get("velocidad") != null:
+				velocidad = float(jugador.get("velocidad"))
+			velocidad = maxf(1.0, velocidad)
+			var avance = pos.move_toward(objetivo, velocidad * delta)
+			if bot_carrera_trayecto_grid_libre(grid, pos, avance):
+				pos = avance
+				b["atascado"] = 0.0
+			else:
+				# Mantiene la ruta durante un margen corto para no oscilar entre dos celdas.
+				# Si el bloqueo persiste, el siguiente ciclo buscará una alternativa.
+				b["atascado"] = float(b.get("atascado", 0.0)) + delta
+				if float(b["atascado"]) >= 1.35:
+					ruta = []
+					b["ruta"] = []
+					b["ruta_t"] = 0.0
+		else:
+			b["ruta"] = []
+			b["ruta_t"] = 0.0
+	b["ruta"] = ruta
+	b["pos"] = pos
+	bots_sim[id] = b
+	mp.pos[id] = pos
+	if bot_carrera_registrar_puerta(int(id), b, nivel_bot, pos):
+		return
+
+
+func bot_carrera_trayecto_libre(origen: Vector2, destino: Vector2) -> bool:
+	var distancia = origen.distance_to(destino)
+	var pasos = maxi(1, int(ceil(distancia / 6.0)))
+	for i in range(1, pasos + 1):
+		if not bot_carrera_posicion_libre(origen.lerp(destino, float(i) / float(pasos))):
+			return false
+	return true
 
 
 # PVP: busca al rival más cercano, se mantiene a media distancia y dispara (más lento que una persona)
@@ -4370,6 +5217,22 @@ func mp_posicion(nivel: int, intento: int, p: Vector2, acc: String = "", mod: St
 
 
 func _process(delta):
+	# Aviso visual de vida crítica: con un solo corazón, el rojo late rápidamente.
+	# Se dibuja como una capa muy tenue y no modifica la vida ni la lógica de juego.
+	var vida_critica = nivel_actual >= nivel_corazones and corazones == 1 and not reiniciando and is_instance_valid(capa_interfaz)
+	if vida_critica:
+		if not is_instance_valid(pulso_vida_baja):
+			pulso_vida_baja = ColorRect.new()
+			pulso_vida_baja.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			pulso_vida_baja.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			pulso_vida_baja.color = Color(1.0, 0.015, 0.025, 0.0)
+			capa_interfaz.add_child(pulso_vida_baja)
+		var tempo_pulso = 0.5 + 0.5 * sin(Time.get_ticks_msec() / 1000.0 * 19.0)
+		pulso_vida_baja.color.a = 0.025 + tempo_pulso * 0.105
+		pulso_vida_baja.visible = true
+	elif is_instance_valid(pulso_vida_baja):
+		pulso_vida_baja.color.a = 0.0
+		pulso_vida_baja.visible = false
 	if not mp.get("en_carrera", false):
 		return
 	if mp.get("pvp", false):
@@ -4539,9 +5402,11 @@ func mp_revisar_fin():
 	if mp.get("pvp", false):
 		pvp_revisar_fin()
 		return
+	# La carrera termina cuando todos los jugadores humanos llegan.
+	# Los bots sí aparecen en la clasificación final, aunque no hayan llegado a meta.
 	for id in mp.nombres:
 		if int(id) > 0 and mp_pos_llegada(id) < 0:
-			return  # (los bots no cuentan: la carrera acaba cuando llegan todos los humanos)
+			return
 	mp_terminar_carrera()
 
 
@@ -4569,6 +5434,8 @@ var mp_lbl_siguiendo: Label
 
 
 func mp_crear_espectador():
+	if is_instance_valid(mp_capa_espectador):
+		mp_capa_espectador.queue_free()
 	mp_seguir = 0
 	mp_vista = [0, -1]
 	mp_capa_espectador = CanvasLayer.new()
@@ -4608,10 +5475,10 @@ func mp_crear_espectador():
 
 
 func mp_rivales_activos() -> Array:
-	var lista = []
+	var lista: Array = []
 	var yo = multiplayer.get_unique_id()
 	for id in mp_ranking():
-		if id != yo and mp_pos_llegada(id) < 0:
+		if id != yo and mp.nombres.has(id) and mp_pos_llegada(id) < 0:
 			lista.append(id)
 	return lista
 
@@ -4636,11 +5503,14 @@ func mp_actualizar_espectador():
 	if not activos.has(mp_seguir):
 		mp_seguir = activos[0] if not activos.is_empty() else 0
 	if mp_seguir == 0:
-		mp_lbl_siguiendo.text = "-"
+		mp_lbl_siguiendo.text = "SIN RIVALES ACTIVOS"
+		mp_lbl_siguiendo.modulate = Color(0.75, 0.75, 0.75)
+		if is_instance_valid(jugador):
+			jugador.visible = false
 		return
 	var nivel = int(mp.progreso.get(mp_seguir, 1))
 	var intento = int(mp.intentos.get(mp_seguir, 0))
-	mp_lbl_siguiendo.text = "%s  -  %s %d" % [str(mp.nombres.get(mp_seguir, "?")).left(10), t("level"), nivel]
+	mp_lbl_siguiendo.text = "%s  -  %s %d" % [str(mp.nombres.get(mp_seguir, "?")).left(14), t("level"), nivel]
 	mp_lbl_siguiendo.modulate = mp_color(mp_seguir)
 	# Mostramos el mismo mapa que está jugando ese jugador (misma semilla, mismo nivel e intento)
 	if mp_vista[0] != nivel or mp_vista[1] != intento:
@@ -4701,12 +5571,13 @@ func mp_mostrar_resultados():
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		caja.add_child(l)
 		puesto += 1
-	for id in mp.nombres:
+	for id in mp_ranking():
 		if mp_pos_llegada(id) < 0:
 			var l2 = Label.new()
-			l2.text = "-.  %s    %s" % [str(mp.nombres[id]), t("mp_dnf")]
+			var nivel_final_bot = int(mp.progreso.get(id, 1))
+			l2.text = "-.  %s    L%d · %s" % [str(mp.nombres[id]), nivel_final_bot, t("mp_dnf")]
 			l2.add_theme_font_size_override("font_size", 24)
-			l2.modulate = Color(0.5, 0.5, 0.5)
+			l2.modulate = mp_color(id)
 			l2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			caja.add_child(l2)
 	var volver = crear_boton_en(caja, t("mp_back_lobby"), 420, 70, 30)
@@ -4910,15 +5781,38 @@ func _physics_process(delta):
 	# (durante el dash también eres invencible)
 	if nivel_actual < nivel_corazones or jugador == null or tiempo_invulnerable > 0 or reiniciando or debug_activo or impulsando or dash_activo > 0:
 		return
-	for rojo in get_tree().get_nodes_in_group("rojos"):
+	for rojo in rojos_cache:
+		# La caché puede conservar referencias a bloques eliminados al cambiar de nivel.
+		# Validamos la instancia antes de llamar métodos de Node/Area2D.
+		if not is_instance_valid(rojo):
+			continue
 		if rojo.is_queued_for_deletion():
+			continue
+		if not (rojo is Area2D):
 			continue
 		if jugador in rojo.get_overlapping_bodies():
 			recibir_dano()
 			return
 
 
+func mostrar_flash_visual(color: Color, intensidad: float = 0.18):
+	if not is_instance_valid(capa_interfaz):
+		return
+	if not is_instance_valid(flash_visual):
+		flash_visual = ColorRect.new()
+		flash_visual.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		flash_visual.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		flash_visual.color = Color(1, 0.12, 0.12, 0.0)
+		capa_interfaz.add_child(flash_visual)
+	if is_instance_valid(flash_visual_tween):
+		flash_visual_tween.kill()
+	flash_visual.color = Color(color.r, color.g, color.b, intensidad)
+	flash_visual_tween = create_tween()
+	flash_visual_tween.tween_property(flash_visual, "color:a", 0.0, 0.70).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
+
 func recibir_dano():
+	mostrar_flash_visual(Color(1.0, 0.12, 0.12), 0.16)
 	run_limpia = false  # cualquier daño arruina el premio de las pistolas dobles
 	# Sticky situation: cualquier daño en los niveles con slimes reinicia la racha
 	if en_nivel_con_slimes():
@@ -4935,10 +5829,12 @@ func recibir_dano():
 	actualizar_corazones()
 
 	if corazones <= 0:
-		# Sin corazones: vuelves al nivel 11 (o al 21 si estabas en los niveles de memoria)
-		# con corazones nuevos y un mapa nuevo.
-		# "reiniciando" bloquea el daño hasta que el jugador reaparezca.
-		if nivel_actual >= nivel_slime2:
+		# Checkpoint del nivel 40: si caes durante la pelea, reapareces
+		# directamente en el jefe, que se genera de nuevo con toda su vida.
+		# La generación detecta "reiniciando" y restaura los corazones + invencibilidad.
+		if nivel_actual == nivel_jefe:
+			nivel_actual = nivel_jefe
+		elif nivel_actual >= nivel_slime2:
 			nivel_actual = nivel_slime2  # los niveles nuevos (41 a 45) reinician en el 41
 		elif nivel_actual >= nivel_armas:
 			nivel_actual = nivel_armas
@@ -5015,6 +5911,8 @@ func agregar_camino(camino: Dictionary, orden: Array, pos: Vector2i):
 
 
 func generar_mapa_procedural():
+	# Evita conservar referencias a peligros del nivel anterior.
+	rojos_cache.clear()
 	# Limpiamos todo lo del nivel anterior
 	for pared in get_tree().get_nodes_in_group("paredes"):
 		pared.queue_free()
@@ -5569,7 +6467,10 @@ func _on_puerta_k_tocada(body):
 
 
 func terminar_generacion():
+	# Se actualiza una vez por nivel, no en cada frame de física.
+	rojos_cache = get_tree().get_nodes_in_group("rojos")
 	if mp.get("en_carrera", false):
+		bot_carrera_cachear_mapa.call_deferred(nivel_actual, mp_intento)
 		randomize()
 	# Reposicionamos al jugador
 	if jugador:
@@ -7704,6 +8605,31 @@ func cerrar_consola():
 func _on_comando(texto: String):
 	# "bots" llena todos los huecos libres de la sala con bots (para sacar uno: botón Expulsar)
 	var bruto = texto.strip_edges().to_lower()
+	var comando_bots = bruto.replace(" ", "").replace("_", "").replace("-", "")
+	var dificultad_solicitada = ""
+	if comando_bots in ["botse", "botseasy", "botsfacil", "botsfácil"]:
+		dificultad_solicitada = "easy"
+	elif comando_bots in ["botsm", "botsmedium", "botsmed", "botsmedio", "botsnormal"]:
+		dificultad_solicitada = "medium"
+	elif comando_bots in ["botsh", "botshard", "botsdificil", "botsdifícil"]:
+		dificultad_solicitada = "hard"
+	if dificultad_solicitada != "":
+		if not mp.get("activo", false) or not mp.get("dentro", false) or not mp.get("host", false):
+			consola_aviso.modulate = Color(1, 0.3, 0.3)
+			consola_aviso.text = t("bot_no_ahora")
+			return
+		bots_dificultad = dificultad_solicitada
+		for id_bot in bots_sim.keys():
+			var estado_bot: Dictionary = bots_sim[id_bot]
+			estado_bot["cambio"] = 0.0
+			estado_bot["ruta"] = []
+			estado_bot["ruta_t"] = 0.0
+			estado_bot["atascado"] = 0.0
+			bots_sim[id_bot] = estado_bot
+		cerrar_consola()
+		var etiqueta = "EASY" if bots_dificultad == "easy" else ("MEDIUM" if bots_dificultad == "medium" else "HARD")
+		mostrar_mensaje("BOTS: " + etiqueta, Color(0.4, 0.8, 1), 440)
+		return
 	if bruto == "bots":
 		if not mp.get("activo", false) or not mp.get("dentro", false):
 			consola_aviso.modulate = Color(1, 0.3, 0.3)
@@ -8072,6 +8998,11 @@ func crear_puerta_meta():
 	puerta.add_child(grafico)
 	puerta.add_child(colision)
 	puerta.position = Vector2((columnas - 1) * tamaño_bloque, 5 * tamaño_bloque)
+
+	# Pulso suave de la puerta de meta: decorativo, sin alterar su colisión.
+	var pulso_puerta = grafico.create_tween().set_loops()
+	pulso_puerta.tween_property(grafico, "modulate", Color(0.72, 0.92, 1.0, 1.0), 0.85).set_trans(Tween.TRANS_SINE)
+	pulso_puerta.tween_property(grafico, "modulate", Color(1.0, 1.0, 1.0, 1.0), 0.85).set_trans(Tween.TRANS_SINE)
 
 	puerta.body_entered.connect(_on_puerta_tocada)
 	add_child(puerta)
