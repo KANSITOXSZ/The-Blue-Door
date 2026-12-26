@@ -1,6 +1,6 @@
 extends Node2D
 
-# The Blue Door - Beta 5.1.3: mapas de navegación refinados para bots.
+# The Blue Door - Beta 5.1.6 (IA de bots en RACE y PVP). Base 5.1.5: spawn colectivo conectado y navegación autónoma de bots.
 
 # Icono Wi-Fi animado del lobby: las ondas se iluminan de arriba hacia abajo.
 # Texto del código con entrada en ola: cada carácter aparece de izquierda
@@ -1549,7 +1549,7 @@ func mostrar_pantalla_principal():
 	animar_puerta_menu(puerta_deco)
 
 	crear_etiqueta_menu("THE BLUE DOOR", 72, Color(0, 0.6, 1))
-	crear_etiqueta_menu("BETA 5.1.4", 24, Color(0.6, 0.6, 0.6))
+	crear_etiqueta_menu("BETA 5.1.6", 24, Color(0.6, 0.6, 0.6))
 
 	var fila = HBoxContainer.new()
 	fila.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1621,7 +1621,7 @@ func _on_proximas_pulsado():
 	if es:
 		secciones = [
 			{"titulo": "ESTADO ACTUAL — BETA 5.1.x", "items": [
-				"Versión actual: Beta 5.1.3",
+				"Versión actual: Beta 5.1.6",
 				"Mejoras en el movimiento y la inteligencia artificial de los bots",
 				"Navegación independiente y transiciones entre niveles",
 				"Mejoras de colisiones, movimiento y estabilidad",
@@ -1727,7 +1727,7 @@ func _on_proximas_pulsado():
 	elif en:
 		secciones = [
 			{"titulo": "CURRENT STATUS — BETA 5.1.x", "items": [
-				"Current version: Beta 5.1.3",
+				"Current version: Beta 5.1.6",
 				"Bot movement and artificial intelligence improvements",
 				"Independent navigation and level transitions",
 				"Collision, movement and stability improvements",
@@ -1833,7 +1833,7 @@ func _on_proximas_pulsado():
 	else:
 		secciones = [
 			{"titulo": "ТЕКУЩИЙ СТАТУС — BETA 5.1.x", "items": [
-				"Текущая версия: Beta 5.1.3",
+				"Текущая версия: Beta 5.1.6",
 				"Улучшение движения и искусственного интеллекта ботов",
 				"Независимая навигация и переходы между уровнями",
 				"Улучшение столкновений, движения и стабильности",
@@ -2553,7 +2553,7 @@ func crear_flecha_volver(destino: Callable) -> Button:
 # Conexión gratis sin servidor: el que crea la sala es el "host" y el código de la sala es su IP codificada.
 # Más adelante se puede cambiar por un servidor: solo habría que cambiar mp_crear_sala() y mp_unirse().
 const PUERTO_MP = 24680
-const VERSION_MP = "1.0.1"
+const VERSION_MP = "1.0.2"
 const ALFABETO_COD = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const COLORES_MP = [Color(0.3, 0.8, 1), Color(1, 0.55, 0.3), Color(0.5, 1, 0.4), Color(1, 0.9, 0.3)]
 const META_OPCIONES = [3, 5, 10, 15, 20, 25, 30, 40, 45]
@@ -3577,7 +3577,7 @@ func mp_selector(fila: HBoxContainer, titulo: String, valor: String, activo: boo
 # Gana: en 1v1 el que tiene más vida; con más jugadores el equipo o jugador con más kills.
 const PVP_VIDAS = 3
 const PVP_HP = 100
-const PVP_RESPAWN = 10
+const PVP_RESPAWN = 3
 const PVP_VEL_BALA = 760.0
 const PVP_ALCANCE = 760.0
 const PVP_CADENCIA = 0.4
@@ -3597,6 +3597,10 @@ var pvp_caido = false           # derribado: 10 s para que un compañero te rean
 var pvp_reanim_t = 0.0
 var pvp_pista = false
 const PVP_CAIDO_T = 10.0
+const PTS_ACIERTO = 10    # cada disparo que da en un rival
+const PTS_TUMBAR = 50
+const PTS_MATAR = 200     # rematar al tumbado (o matar directo en modos sin tumbados)
+const PTS_DESANGRADO = 150  # el tumbado muere solo al acabarse el tiempo
 const PVP_REANIMAR_T = 1.2
 const PVP_REANIMAR_DIST = 90.0
 var pvp_lbl_centro: Label
@@ -3724,6 +3728,9 @@ func pvp_empezar(semilla: int, modo: String, equipos: Dictionary):
 	mp.vivo = {}
 	mp.kills = {}
 	mp.muertes = {}
+	mp.puntos = {}
+	mp.orden_muertes = []
+	mp.rematados = {}
 	mp.caido = {}
 	mp.pos = {}
 	mp.intentos = {}
@@ -3936,7 +3943,14 @@ func pvp_procesar(delta):
 		if arma_nodo:
 			arma_nodo.rotation = mirando.angle()
 			arma_nodo.scale.y = -1.0 if mirando.x < 0 else 1.0
-		if quiere_disparar and pvp_cd <= 0.0:
+		var rematado = pvp_tumbado_cerca(yo, jugador.position) if quiere_disparar else 0
+		if rematado != 0:
+			mirando = (mp_pos_de(rematado) - jugador.position).normalized()
+			if pvp_cd <= 0.0:
+				pvp_cd = PVP_CADENCIA * 1.2
+				# Un solo tiro remata, con 1 pistola o con las dobles
+				pvp_rematar.rpc(yo, rematado, PVP_CAIDO_T)
+		elif quiere_disparar and pvp_cd <= 0.0:
 			if accesorio_activo == "pistolas":
 				# Pistolas dobles en PVP: 2 balas por disparo (cada una con 55 % del daño) y 20 % más rápido
 				pvp_cd = PVP_CADENCIA * 0.8
@@ -3953,6 +3967,64 @@ func pvp_procesar(delta):
 				pvp_crear_bala(yo, pvp_serial, origen, mirando)
 				pvp_disparo.rpc(pvp_serial, origen, mirando)
 	pvp_mover_balas(delta)
+
+
+# Rival tumbado al alcance del remate (0 = ninguno)
+func pvp_tumbado_cerca(quien, pos: Vector2) -> int:
+	for id in mp.caido:
+		if id != quien and not pvp_es_equipo(id, quien):
+			var p = mp_pos_de(id)
+			if p.x > -900 and pos.distance_to(p) <= PVP_REANIMAR_DIST:
+				return id
+	return 0
+
+
+# Remate a quemarropa: le quita tiempo de tumbado y la kill es de quien remata
+@rpc("any_peer", "call_local", "reliable")
+func pvp_rematar(tirador: int, victima: int, resta: float):
+	if not mp.get("pvp", false) or not mp.caido.has(victima):
+		return
+	if float(mp.caido[victima]["t"]) <= 0.0:
+		return
+	mp.rematados[victima] = true
+	mp.caido[victima]["t"] = float(mp.caido[victima]["t"]) - resta
+	mp.caido[victima]["por"] = tirador
+	pvp_animar_remate(tirador, mp_pos_de(victima))
+
+
+# El arma se acerca al tumbado, hace un fogonazo y vuelve
+func pvp_animar_remate(tirador: int, destino: Vector2):
+	var arma: Node2D = null
+	var acc = accesorio_activo
+	var desde = Vector2.ZERO
+	if tirador == multiplayer.get_unique_id():
+		arma = arma_nodo
+		if jugador:
+			desde = jugador.position
+	elif mp_fantasmas.has(tirador):
+		arma = mp_fantasmas[tirador].get_node_or_null("ArmaFantasma")
+		acc = str(mp.get("accesorios", {}).get(tirador, ""))
+		desde = mp_fantasmas[tirador].position
+	if is_instance_valid(arma):
+		var base = Vector2(0, 14 if acc == "pistolas" else 4)
+		var tw = arma.create_tween()
+		tw.tween_property(arma, "position", base + (destino - desde).normalized() * 22.0, 0.08)
+		tw.tween_property(arma, "position", base, 0.16)
+	var fogonazo = ColorRect.new()
+	fogonazo.size = Vector2(28, 28)
+	fogonazo.pivot_offset = Vector2(14, 14)
+	fogonazo.position = destino - Vector2(14, 14)
+	fogonazo.rotation = PI / 4.0
+	fogonazo.color = Color(1, 0.75, 0.2)
+	fogonazo.z_index = 6
+	fogonazo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fogonazo.add_to_group("pvp_nodos")
+	add_child(fogonazo)
+	var fw = fogonazo.create_tween()
+	fw.tween_interval(0.07)
+	fw.tween_property(fogonazo, "scale", Vector2(1.8, 1.8), 0.14)
+	fw.parallel().tween_property(fogonazo, "modulate:a", 0.0, 0.14)
+	fw.tween_callback(fogonazo.queue_free)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -4035,6 +4107,10 @@ func pvp_impacto(tirador: int, serial: int, hp: int):
 		pvp_aplicar_impacto(multiplayer.get_remote_sender_id(), tirador, serial, hp)
 
 
+func pvp_sumar(id: int, puntos: int) -> void:
+	mp.puntos[id] = int(mp.puntos.get(id, 0)) + puntos
+
+
 func pvp_hay_equipos() -> bool:
 	return mp.get("modo", "") == "2v2"
 
@@ -4043,6 +4119,10 @@ func pvp_aplicar_impacto(victima: int, tirador: int, serial: int, hp: int):
 	if victima == multiplayer.get_unique_id():
 		mostrar_flash_visual(Color(1.0, 0.16, 0.16), 0.12)
 	pvp_quitar_bala(tirador, serial)
+	if mp.vivo.get(victima, true) and not mp.caido.has(victima):
+		pvp_sumar(tirador, PTS_ACIERTO)
+		if hp <= 0 and pvp_hay_equipos():
+			pvp_sumar(tirador, PTS_TUMBAR)
 	mp.hp[victima] = hp
 	if hp <= 0 and mp.vivo.get(victima, true) and not mp.caido.has(victima):
 		if pvp_hay_equipos():
@@ -4063,6 +4143,11 @@ func pvp_aplicar_muerte(victima: int, tirador: int):
 	mp.vivo[victima] = false
 	mp.muertes[victima] = int(mp.muertes.get(victima, 0)) + 1
 	mp.kills[tirador] = int(mp.kills.get(tirador, 0)) + 1
+	var desangrado = pvp_hay_equipos() and not mp.rematados.has(victima)
+	pvp_sumar(tirador, PTS_DESANGRADO if desangrado else PTS_MATAR)
+	mp.rematados.erase(victima)
+	if not mp.orden_muertes.has(victima):
+		mp.orden_muertes.append(victima)
 	if victima == multiplayer.get_unique_id():
 		pvp_caido = false
 		actualizar_velocidad()
@@ -4207,7 +4292,8 @@ func pvp_revisar_fin():
 func pvp_terminar():
 	var datos = {}
 	for id in mp.nombres:
-		datos[id] = {"k": int(mp.kills.get(id, 0)), "m": int(mp.muertes.get(id, 0)), "hp": maxi(int(mp.hp.get(id, 0)), 0)}
+		datos[id] = {"k": int(mp.kills.get(id, 0)), "m": int(mp.muertes.get(id, 0)), "hp": maxi(int(mp.hp.get(id, 0)), 0),
+			"v": maxi(PVP_VIDAS - int(mp.muertes.get(id, 0)), 0), "p": int(mp.puntos.get(id, 0)), "o": mp.orden_muertes.find(id)}
 	var ganadores = []
 	var ids = mp.nombres.keys()
 	ids.sort()
@@ -4288,16 +4374,31 @@ func pvp_mostrar_resultados(res: Dictionary):
 	gan.modulate = Color(1, 0.84, 0)
 	gan.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	caja.add_child(gan)
+	# Leaderboard: ordenada por puntos
 	var ids = res["datos"].keys()
-	ids.sort()
-	for id in ids:
-		var d = res["datos"][id]
-		var l = Label.new()
-		l.text = "%s     K:%d   D:%d   HP:%d" % [str(res["nombres"].get(id, "?")), d["k"], d["m"], d["hp"]]
-		l.add_theme_font_size_override("font_size", 28)
-		l.modulate = COLORES_MP[int(res["equipos"].get(id, 0)) % 4]
-		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		caja.add_child(l)
+	ids.sort_custom(func(x, y): return res["datos"][x]["p"] > res["datos"][y]["p"])
+	var titulos = {"es": ["#", "Jugador", "Puntos", "Kills", "Vidas", "Cayó"],
+		"en": ["#", "Player", "Points", "Kills", "Lives", "Died"],
+		"ru": ["#", "Игрок", "Очки", "Убийства", "Жизни", "Погиб"]}
+	var tabla = GridContainer.new()
+	tabla.columns = 6
+	tabla.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	tabla.add_theme_constant_override("h_separation", 36)
+	tabla.add_theme_constant_override("v_separation", 8)
+	caja.add_child(tabla)
+	var filas_t = [titulos.get(idioma, titulos["en"])]
+	for i in range(ids.size()):
+		var d = res["datos"][ids[i]]
+		# "Cayó": orden de la primera muerte (1º = el primero en morir)
+		var cayo = "-" if int(d["o"]) < 0 else "%dº" % (int(d["o"]) + 1)
+		filas_t.append([str(i + 1), str(res["nombres"].get(ids[i], "?")), str(d["p"]), str(d["k"]), str(d["v"]), cayo])
+	for n in range(filas_t.size()):
+		for texto in filas_t[n]:
+			var l = Label.new()
+			l.text = texto
+			l.add_theme_font_size_override("font_size", 26)
+			l.modulate = Color(0.6, 0.6, 0.6) if n == 0 else COLORES_MP[int(res["equipos"].get(ids[n - 1], 0)) % 4]
+			tabla.add_child(l)
 	var volver = crear_boton_en(caja, t("mp_back_lobby"), 420, 70, 30)
 	volver.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	volver.pressed.connect(mp_volver_a_sala)
@@ -4355,8 +4456,10 @@ var bots_mapas_nav: Dictionary = {}
 var bots_datos_nivel: Dictionary = {}
 # Evita lanzar varias capturas simultáneas del mismo nivel.
 var bots_mapas_cacheando: Dictionary = {}
-# Dificultad global de los bots de carrera: easy, medium o hard.
+# Perfil único: conserva exactamente el comportamiento original de MEDIUM.
 var bots_dificultad: String = "medium"
+var bots_mapas_fallidos: Dictionary = {}
+var bots_pvp_grid: AStarGrid2D
 
 
 # Solo el host: llena todos los huecos libres de la sala con bots. Devuelve el texto para la consola.
@@ -4424,13 +4527,17 @@ func mp_tp_bot(id: int, nivel: int):
 	var spawn_tp = bot_carrera_punto_spawn(id)
 	b["nivel"] = nivel
 	b["intento_nivel"] = mp_intento
-	b["nivel_pos"] = nivel
+	b["nivel_pos"] = -1
 	b["t"] = 0.0
 	b["pos"] = spawn_tp
 	b["spawn_y"] = spawn_tp.y
 	b["objetivo_y"] = bot_carrera_carril_y(id)
 	b["atascado"] = 0.0
+	b["esperando_mapa"] = false
+	b["spawn_distribuido"] = false
 	b["cambio"] = randf_range(0.8, 1.5)
+	b["t_virtual"] = 0.0
+	b["dur_virtual"] = 0.0
 	bots_sim[id] = b
 	mp.progreso[id] = nivel
 	mp.intentos[id] = 0
@@ -4473,6 +4580,8 @@ func bots_iniciar():
 	bots_mapas_nav.clear()
 	bots_datos_nivel.clear()
 	bots_mapas_cacheando.clear()
+	bots_mapas_fallidos.clear()
+	bots_pvp_grid = null
 	bot_tick = 0
 	if not mp.get("host", false):
 		return
@@ -4485,13 +4594,17 @@ func bots_iniciar():
 			mp.pos[id] = pvp_punto(id)
 		else:
 			var spawn_bot = bot_carrera_punto_spawn(int(id))
-			bots_sim[id] = {"mod": ["base", "ilp", "ily", "ilg", "ilb", "ils"][randi() % 6], "mira": 0.0, "nivel": 1, "intento_nivel": mp_intento, "t": 0.0, "dur": randf_range(16.0, 32.0), "pos": spawn_bot, "spawn_y": spawn_bot.y, "patron": ["zigzag", "escalador", "cauto", "erratico"][randi() % 4], "fase": randf_range(0.0, TAU), "cambio": randf_range(0.5, 1.4), "objetivo_y": bot_carrera_carril_y(int(id)), "sentido": [-1.0, 1.0][randi() % 2], "ruta": [], "ruta_t": 0.0, "atascado": 0.0}
+			bots_sim[id] = {"mod": ["base", "ilp", "ily", "ilg", "ilb", "ils"][randi() % 6], "mira": 0.0, "nivel": 1, "intento_nivel": mp_intento, "t": 0.0, "dur": randf_range(16.0, 32.0), "pos": spawn_bot, "spawn_y": spawn_bot.y, "patron": ["zigzag", "escalador", "cauto", "erratico"][randi() % 4], "fase": randf_range(0.0, TAU), "cambio": randf_range(0.5, 1.4), "objetivo_y": bot_carrera_carril_y(int(id)), "sentido": [-1.0, 1.0][randi() % 2], "ruta": [], "ruta_t": 0.0, "atascado": 0.0, "spawn_distribuido": false, "esperando_mapa": true}
 			mp.progreso[id] = 1
 			mp.intentos[id] = 0
+	# La captura se solicita DESPUÉS de limpiar e inicializar la simulación.
+	# Así no se pierde por una carrera entre terminar_generacion() y bots_iniciar().
+	if not mp.get("pvp", false):
+		bot_carrera_cachear_mapa.call_deferred(nivel_actual, mp_intento)
 
 
 func bots_procesar(delta):
-	if bots_sim.is_empty() or mp_congelado or not mp.get("en_carrera", false) or multiplayer.multiplayer_peer == null:
+	if bots_sim.is_empty() or (mp_congelado and not mp.get("espectando", false)) or not mp.get("en_carrera", false) or multiplayer.multiplayer_peer == null:
 		return
 	bot_tick += 1
 	for id in bots_sim.keys():
@@ -4531,6 +4644,9 @@ func bot_carrera_cachear_mapa(nivel: int, intento: int) -> void:
 		return
 	if bots_mapas_cacheando.has(clave):
 		return
+	# Jefe y tutorial de dash no se navegan; un mapa sin ruta no se reintenta en 5 s.
+	if nivel == nivel_jefe or nivel == 39 or Time.get_ticks_msec() - int(bots_mapas_fallidos.get(clave, -10000)) < 5000:
+		return
 	bots_mapas_cacheando[clave] = true
 	# Los bloques del juego miden 64 px. Una cuadrícula de 32 px da dos
 	# celdas por bloque y evita el desfase de la cuadrícula anterior de 24 px.
@@ -4538,6 +4654,11 @@ func bot_carrera_cachear_mapa(nivel: int, intento: int) -> void:
 	# después de que termina la generación del nivel.
 	for reintento in range(8):
 		await get_tree().physics_frame
+		await get_tree().physics_frame
+		# El host pudo cambiar de nivel mientras esperábamos.
+		if nivel != nivel_actual or intento != mp_intento:
+			bots_mapas_cacheando.erase(clave)
+			return
 		var grid = AStarGrid2D.new()
 		grid.region = Rect2i(0, 0, 36, 20)
 		grid.cell_size = Vector2(32.0, 32.0)
@@ -4550,18 +4671,23 @@ func bot_carrera_cachear_mapa(nivel: int, intento: int) -> void:
 		if mundo == null:
 			bots_mapas_cacheando.erase(clave)
 			return
-		var forma = CircleShape2D.new()
-		forma.radius = 14.0
+		# La navegación debe reservar el mismo espacio que el jugador:
+		# hitbox rectangular de 50x50 px, no el círculo pequeño anterior.
+		var forma = RectangleShape2D.new()
+		forma.size = Vector2(50.0, 50.0)
 		var consulta = PhysicsShapeQueryParameters2D.new()
 		consulta.shape = forma
 		consulta.collision_mask = 0xFFFFFFFF
 		consulta.collide_with_bodies = true
-		consulta.collide_with_areas = true
+		consulta.collide_with_areas = false
 		consulta.exclude = []
 		if is_instance_valid(jugador):
 			consulta.exclude.append(jugador.get_rid())
 		if is_instance_valid(puerta):
 			consulta.exclude.append(puerta.get_rid())
+		# Los bloques negros se abren con la linterna: no cuentan como pared.
+		for negro in get_tree().get_nodes_in_group("negros"):
+			consulta.exclude = consulta.exclude + [negro.get_rid()]
 		var estado = mundo.direct_space_state
 		for y in range(20):
 			for x in range(36):
@@ -4573,12 +4699,29 @@ func bot_carrera_cachear_mapa(nivel: int, intento: int) -> void:
 				consulta.transform = Transform2D(0.0, centro)
 				if not estado.intersect_shape(consulta, 1).is_empty():
 					grid.set_point_solid(celda, true)
+		# Los bots esquivan los bloques rojos siempre que quede un camino.
+		var rojas: Array = []
+		for rojo in get_tree().get_nodes_in_group("rojos"):
+			if rojo.is_queued_for_deletion() or rojo.is_in_group("boss"):
+				continue
+			var zona = Rect2(rojo.position, Vector2(64, 64)).grow(6.0)
+			for y in range(20):
+				for x in range(36):
+					var c = Vector2i(x, y)
+					if zona.has_point(grid.get_point_position(c)) and not grid.is_point_solid(c):
+						grid.set_point_solid(c, true)
+						rojas.append(c)
 		var spawn_capturado = spawn_libre if spawn_libre != Vector2.ZERO else Vector2(96.0, 5.0 * tamaño_bloque + 32.0)
 		var puerta_capturada = puerta.position if is_instance_valid(puerta) else Vector2(1120.0, 160.0)
 		var inicio = bot_carrera_celda_libre_cercana(grid, spawn_capturado, 7)
 		var meta = bot_carrera_celda_libre_cercana(grid, puerta_capturada + Vector2(-28.0, 0.0), 9)
 		# No se guarda un mapa incompleto: los bots necesitan una conexión real
 		# entre el spawn y la entrada de la puerta para poder salir del nivel.
+		if inicio.x < 0 or meta.x < 0 or grid.get_id_path(inicio, meta, false).is_empty():
+			for c in rojas:
+				grid.set_point_solid(c, false)
+			inicio = bot_carrera_celda_libre_cercana(grid, spawn_capturado, 7)
+			meta = bot_carrera_celda_libre_cercana(grid, puerta_capturada + Vector2(-28.0, 0.0), 9)
 		if inicio.x >= 0 and meta.x >= 0:
 			var camino_prueba = grid.get_id_path(inicio, meta, false)
 			if not camino_prueba.is_empty():
@@ -4599,6 +4742,7 @@ func bot_carrera_cachear_mapa(nivel: int, intento: int) -> void:
 	# Si el mapa aún no conecta spawn y puerta, se deja sin guardar para que
 	# los bots esperen y el siguiente intento vuelva a capturar las colisiones.
 	print("[BOTS] Mapa pendiente: nivel %d, intento %d; no se encontró ruta completa." % [nivel, intento])
+	bots_mapas_fallidos[clave] = Time.get_ticks_msec()
 	bots_mapas_cacheando.erase(clave)
 
 
@@ -4633,20 +4777,107 @@ func bot_carrera_trayecto_grid_libre(grid: AStarGrid2D, origen: Vector2, destino
 	return true
 
 
+# Separación local: evita que los bots se monten unos sobre otros sin
+# cambiar su ruta global. Solo considera bots del mismo nivel e intento.
+func bot_carrera_vector_separacion(id: int, b: Dictionary, pos: Vector2) -> Vector2:
+	var separacion := Vector2.ZERO
+	var nivel_bot := int(b.get("nivel", 1))
+	var intento_bot := int(b.get("intento_nivel", mp_intento))
+	var radio := 54.0
+	for otro_id in bots_sim.keys():
+		if int(otro_id) == id:
+			continue
+		var otro: Dictionary = bots_sim[otro_id]
+		if int(otro.get("nivel", 1)) != nivel_bot or int(otro.get("intento_nivel", mp_intento)) != intento_bot:
+			continue
+		var otra_pos: Vector2 = otro.get("pos", pos)
+		var diferencia := pos - otra_pos
+		var distancia := diferencia.length()
+		if distancia < radio:
+			# Si aparecen exactamente juntos, usa una dirección estable por ID.
+			var direccion := diferencia.normalized()
+			if direccion == Vector2.ZERO:
+				direccion = Vector2.RIGHT.rotated(float(posmod(absi(id * 37 + int(otro_id) * 13), 360)) * PI / 180.0)
+			separacion += direccion * (1.0 - distancia / radio)
+	return separacion
+
+
+func bot_carrera_candidato_separado(id: int, b: Dictionary, grid: AStarGrid2D, origen: Vector2, objetivo: Vector2, velocidad: float, delta: float) -> Vector2:
+	var direccion := (objetivo - origen).normalized()
+	if direccion == Vector2.ZERO:
+		return origen
+	var empuje := bot_carrera_vector_separacion(id, b, origen)
+	var direccion_ajustada := (direccion + empuje * 1.15).normalized()
+	if direccion_ajustada == Vector2.ZERO:
+		direccion_ajustada = direccion
+	var direcciones: Array[Vector2] = [direccion_ajustada, direccion_ajustada.rotated(0.38), direccion_ajustada.rotated(-0.38), direccion_ajustada.rotated(0.78), direccion_ajustada.rotated(-0.78), direccion]
+	for dir in direcciones:
+		var candidato := origen + dir * velocidad * delta
+		# Los bots no se bloquean físicamente entre sí. La separación solo modifica
+		# la dirección preferida; impedir el paso por proximidad los dejaba inmóviles
+		# cuando varios compartían el mismo carril.
+		if bot_carrera_trayecto_grid_libre(grid, origen, candidato):
+			return candidato
+	return origen
+
+
+# Movimiento de respaldo: los bots no quedan congelados si A* no consigue
+# construir una ruta. Usa consultas físicas con la misma hitbox y nunca atraviesa
+# cuerpos sólidos. Prueba desvíos laterales para rodear obstáculos.
+func bot_carrera_trayecto_fisico_libre(origen: Vector2, destino: Vector2) -> bool:
+	var distancia := origen.distance_to(destino)
+	var pasos := maxi(1, int(ceil(distancia / 6.0)))
+	for i in range(1, pasos + 1):
+		if not bot_carrera_posicion_libre(origen.lerp(destino, float(i) / float(pasos))):
+			return false
+	return true
+
+
+func bot_carrera_mover_respaldo(id: int, b: Dictionary, origen: Vector2, destino: Vector2, velocidad: float, delta: float) -> Vector2:
+	if int(b.get("nivel", 1)) != nivel_actual or int(b.get("intento_nivel", mp_intento)) != mp_intento:
+		return origen
+	var hacia_meta := (destino - origen).normalized()
+	if hacia_meta == Vector2.ZERO:
+		return origen
+	var empuje := bot_carrera_vector_separacion(id, b, origen)
+	var base := (hacia_meta + empuje * 0.8).normalized()
+	if base == Vector2.ZERO:
+		base = hacia_meta
+	var angulos := [0.0, 0.42, -0.42, 0.82, -0.82, 1.2, -1.2, 1.57, -1.57]
+	var mejor := origen
+	var mejor_puntuacion := -INF
+	var paso := minf(velocidad * delta, 8.0)
+	for angulo in angulos:
+		var direccion := base.rotated(float(angulo)).normalized()
+		var candidato := origen + direccion * paso
+		if not bot_carrera_trayecto_fisico_libre(origen, candidato):
+			continue
+		var avance_meta := direccion.dot(hacia_meta)
+		var distancia_final := candidato.distance_to(destino)
+		var puntuacion := avance_meta * 100.0 - distancia_final * 0.002
+		# Desempate estable para que cada bot no elija siempre el mismo desvío.
+		puntuacion += float(posmod(absi(id * 17 + int(angulo * 100.0)), 7)) * 0.001
+		if puntuacion > mejor_puntuacion:
+			mejor_puntuacion = puntuacion
+			mejor = candidato
+	return mejor
+
+
 func bot_carrera_posicion_libre(p: Vector2) -> bool:
 	if p.x < 24.0 or p.x > 1128.0 or p.y < 42.0 or p.y > 598.0:
 		return false
 	var mundo = get_world_2d()
 	if mundo == null:
 		return true
-	var forma = CircleShape2D.new()
-	forma.radius = 13.0
+	# Comprobación física equivalente a la hitbox real del jugador.
+	var forma = RectangleShape2D.new()
+	forma.size = Vector2(50.0, 50.0)
 	var consulta = PhysicsShapeQueryParameters2D.new()
 	consulta.shape = forma
 	consulta.transform = Transform2D(0.0, p)
 	consulta.collision_mask = 0xFFFFFFFF
 	consulta.collide_with_bodies = true
-	consulta.collide_with_areas = true
+	consulta.collide_with_areas = false
 	consulta.exclude = []
 	if is_instance_valid(jugador):
 		consulta.exclude.append(jugador.get_rid())
@@ -4689,10 +4920,10 @@ func bot_carrera_actualizar_patron(id: int, b: Dictionary, delta: float, spawn_y
 		b["sentido"] = sentido
 		b["objetivo_y"] = clampf(objetivo, 65.0, 570.0)
 		if dificultad == "easy":
-			b["cambio"] = randf_range(6.0, 8.0)
+			b["cambio"] = randf_range(3.5, 5.0)
 		elif dificultad == "hard":
 			# Mantiene su carril durante bastante tiempo; solo reevalúa si se atasca.
-			b["cambio"] = randf_range(10.0, 14.0)
+			b["cambio"] = randf_range(5.0, 7.0)
 		else:
 			b["cambio"] = randf_range(3.0, 5.0)
 	return float(b["objetivo_y"])
@@ -4709,37 +4940,211 @@ func bot_carrera_registrar_puerta(id: int, b: Dictionary, nivel_bot: int, pos: V
 	var dentro_y = absf(pos.y - puerta_pos.y) <= 58.0
 	if not (dentro_x and dentro_y):
 		return false
+	bot_carrera_avanzar_nivel(id, b, nivel_bot)
+	return true
+
+
+func bot_carrera_avanzar_nivel(id: int, b: Dictionary, nivel_bot: int) -> void:
 	if nivel_bot >= int(mp.meta):
 		bots_sim.erase(id)
 		mp_registrar_llegada(id, Time.get_ticks_msec() - int(mp.t0))
-		return true
-	# La siguiente etapa usa su propio spawn capturado. Si el mapa todavía no existe,
-	# no se debe reutilizar el spawn/puerta del nivel anterior.
-	var clave_siguiente = bot_carrera_clave_mapa(nivel_bot + 1, int(b.get("intento_nivel", mp_intento)))
-	if not bots_datos_nivel.has(clave_siguiente):
-		if nivel_bot + 1 == nivel_actual and not bots_mapas_cacheando.has(clave_siguiente):
-			bot_carrera_cachear_mapa.call_deferred(nivel_bot + 1, int(b.get("intento_nivel", mp_intento)))
-		b["pos"] = pos
-		b["esperando_mapa"] = true
-		bots_sim[id] = b
-		mp.pos[id] = pos
-		return true
-	b["esperando_mapa"] = false
-	b["nivel"] = nivel_bot + 1
+		return
+	var siguiente := nivel_bot + 1
+	b["nivel"] = siguiente
 	b["nivel_pos"] = -1
-	b["intento_nivel"] = mp_intento
 	b["ruta"] = []
 	b["ruta_t"] = 0.0
-	b["pos"] = bot_carrera_punto_spawn(int(id), nivel_bot + 1, int(b.get("intento_nivel", mp_intento)))
 	b["atascado"] = 0.0
+	b["t_virtual"] = 0.0
+	b["dur_virtual"] = 0.0
+	b["pos"] = bot_carrera_punto_spawn(id, siguiente, int(b.get("intento_nivel", mp_intento)))
 	b["spawn_y"] = b["pos"].y
-	b["objetivo_y"] = bot_carrera_carril_y(int(id))
+	b["spawn_distribuido"] = false
 	bots_sim[id] = b
-	mp.progreso[id] = nivel_bot + 1
+	mp.progreso[id] = siguiente
 	mp.pos[id] = b["pos"]
 	mp.intentos[id] = 0
 	mp_actualizar_hud()
-	return true
+
+
+# Nivel que el host no tiene cargado: el bot lo "juega" por tiempo, según su dificultad.
+# y = -999 oculta su fantasma (no hay mapa donde dibujarlo sin atravesar paredes).
+func bot_carrera_virtual(id: int, b: Dictionary, nivel: int, delta: float) -> void:
+	if float(b.get("dur_virtual", 0.0)) <= 0.0:
+		var dur := 11.5
+		if bots_dificultad == "easy":
+			dur = 17.0
+		elif bots_dificultad == "hard":
+			dur = 8.0
+		if nivel == nivel_jefe:
+			dur *= 2.5
+		elif (nivel >= nivel_slime and nivel < nivel_armas) or nivel >= nivel_slime2:
+			dur *= 1.8
+		elif nivel >= nivel_oscuridad:
+			dur *= 1.35
+		b["dur_virtual"] = dur * randf_range(0.85, 1.2)
+	b["t_virtual"] = float(b.get("t_virtual", 0.0)) + delta
+	var f := clampf(float(b["t_virtual"]) / float(b["dur_virtual"]), 0.0, 1.0)
+	mp.pos[id] = Vector2(96.0 + f * 1000.0, -999.0)
+	bots_sim[id] = b
+	if f >= 1.0:
+		bot_carrera_avanzar_nivel(id, b, nivel)
+
+
+# Distribuye TODOS los bots del mismo nivel en una sola operación.
+# La versión individual evaluaba a los bots que aún seguían en el spawn común,
+# por lo que varios podían rechazarse mutuamente y terminar superpuestos.
+func bot_carrera_distribuir_spawns_nivel(grid: AStarGrid2D, nivel: int, intento: int) -> void:
+	var ids: Array = []
+	for otro_id in bots_sim.keys():
+		var otro: Dictionary = bots_sim[otro_id]
+		if int(otro.get("nivel", 1)) == nivel and int(otro.get("intento_nivel", mp_intento)) == intento and not bool(otro.get("spawn_distribuido", false)):
+			ids.append(otro_id)
+	ids.sort()
+	if ids.is_empty():
+		return
+	var spawn_base: Vector2 = bot_carrera_punto_spawn(int(ids[0]), nivel, intento)
+	var centro := bot_carrera_celda_libre_cercana(grid, spawn_base, 8)
+	var puerta_pos: Vector2 = bot_carrera_puerta_nivel(nivel, intento)
+	var meta := bot_carrera_celda_libre_cercana(grid, puerta_pos + Vector2(-28.0, 0.0), 10)
+	if centro.x < 0 or meta.x < 0:
+		print("[BOTS] No se pudo distribuir spawn: nivel %d, intento %d; centro o puerta bloqueados." % [nivel, intento])
+		return
+	var candidatos: Array[Vector2i] = []
+	# Solo se consideran celdas transitables y conectadas tanto al spawn como a la puerta.
+	for radio in range(0, 9):
+		for oy in range(-radio, radio + 1):
+			for ox in range(-radio, radio + 1):
+				if radio > 0 and maxi(absi(ox), absi(oy)) != radio:
+					continue
+				var celda := centro + Vector2i(ox, oy)
+				if not grid.is_in_boundsv(celda) or grid.is_point_solid(celda):
+					continue
+				if grid.get_id_path(centro, celda, false).is_empty():
+					continue
+				if grid.get_id_path(celda, meta, false).is_empty():
+					continue
+				candidatos.append(celda)
+	if candidatos.is_empty():
+		print("[BOTS] Sin celdas alternativas conectadas: nivel %d, intento %d." % [nivel, intento])
+		return
+	var elegidas: Array[Vector2] = []
+	# Respeta posiciones ya asignadas si la función vuelve a ejecutarse.
+	for otro_id in bots_sim.keys():
+		if ids.has(otro_id):
+			continue
+		var otro: Dictionary = bots_sim[otro_id]
+		if int(otro.get("nivel", 1)) == nivel and int(otro.get("intento_nivel", mp_intento)) == intento and bool(otro.get("spawn_distribuido", false)):
+			elegidas.append(otro.get("pos", spawn_base))
+	for id in ids:
+		var mejor_celda := Vector2i(-1, -1)
+		var mejor_puntuacion := -INF
+		for celda in candidatos:
+			if elegidas.has(grid.get_point_position(celda)):
+				continue
+			var punto: Vector2 = grid.get_point_position(celda)
+			var distancia_minima := 100000.0
+			for usada in elegidas:
+				distancia_minima = minf(distancia_minima, punto.distance_to(usada))
+			if elegidas.is_empty():
+				distancia_minima = 100.0
+			# Prioriza separación entre bots sin alejarlos demasiado del spawn.
+			var puntuacion := distancia_minima - punto.distance_to(spawn_base) * 0.28
+			if puntuacion > mejor_puntuacion:
+				mejor_puntuacion = puntuacion
+				mejor_celda = celda
+		if mejor_celda.x < 0:
+			mejor_celda = centro
+		var nueva_pos: Vector2 = grid.get_point_position(mejor_celda)
+		# Si quedan suficientes celdas, evita que dos bots reciban la misma.
+		if elegidas.has(nueva_pos):
+			for alternativa in candidatos:
+				var punto_alt: Vector2 = grid.get_point_position(alternativa)
+				if not elegidas.has(punto_alt):
+					nueva_pos = punto_alt
+					break
+		elegidas.append(nueva_pos)
+		var b: Dictionary = bots_sim[id]
+		b["pos"] = nueva_pos
+		b["spawn_y"] = nueva_pos.y
+		b["objetivo_y"] = nueva_pos.y
+		b["ruta"] = []
+		b["ruta_t"] = 0.0
+		b["atascado"] = 0.0
+		b["spawn_distribuido"] = true
+		b["esperando_mapa"] = false
+		b["nivel_pos"] = nivel
+		bots_sim[id] = b
+		mp.pos[id] = nueva_pos
+		print("[BOTS] Spawn asignado a %s: nivel %d, posición %s." % [str(mp.nombres.get(id, id)), nivel, str(nueva_pos)])
+
+
+func bot_carrera_distribuir_spawn(id: int, b: Dictionary, grid: AStarGrid2D, pos: Vector2) -> Vector2:
+	# Cada bot recibe una celda propia, alcanzable desde la zona de spawn y
+	# separada de las posiciones ya asignadas. No depende de la dificultad.
+	if bool(b.get("spawn_distribuido", false)):
+		return pos
+	var centro := bot_carrera_celda_libre_cercana(grid, pos, 8)
+	if centro.x < 0:
+		b["spawn_distribuido"] = true
+		return pos
+	var puerta_pos: Vector2 = bot_carrera_puerta_nivel(int(b.get("nivel", 1)), int(b.get("intento_nivel", mp_intento)))
+	var meta := bot_carrera_celda_libre_cercana(grid, puerta_pos + Vector2(-28.0, 0.0), 10)
+	var candidatos: Array[Vector2i] = []
+	# Búsqueda por anillos: prioriza estar cerca del spawn, pero amplía el radio
+	# si ya hay muchos bots o el pasillo inicial es estrecho.
+	for radio in range(2, 13):
+		for oy in range(-radio, radio + 1):
+			for ox in range(-radio, radio + 1):
+				if maxi(absi(ox), absi(oy)) != radio:
+					continue
+				var celda := centro + Vector2i(ox, oy)
+				if not grid.is_in_boundsv(celda) or grid.is_point_solid(celda):
+					continue
+				candidatos.append(celda)
+	# Orden estable distinto por ID para que no todos prueben primero la misma zona.
+	candidatos.sort_custom(func(a: Vector2i, c: Vector2i) -> bool:
+		var da := Vector2(float(a.x - centro.x), float(a.y - centro.y)).length_squared()
+		var dc := Vector2(float(c.x - centro.x), float(c.y - centro.y)).length_squared()
+		if da == dc:
+			return posmod(a.x * 17 + a.y * 31 + absi(id) * 13, 97) < posmod(c.x * 17 + c.y * 31 + absi(id) * 13, 97)
+		return da < dc
+	)
+	for celda in candidatos:
+		var candidato: Vector2 = grid.get_point_position(celda)
+		var ocupado := false
+		for otro_id in bots_sim.keys():
+			if int(otro_id) == id:
+				continue
+			var otro: Dictionary = bots_sim[otro_id]
+			if int(otro.get("nivel", 1)) != int(b.get("nivel", 1)) or int(otro.get("intento_nivel", mp_intento)) != int(b.get("intento_nivel", mp_intento)):
+				continue
+			var otra_pos: Vector2 = otro.get("pos", candidato)
+			if candidato.distance_to(otra_pos) < 60.0:
+				ocupado = true
+				break
+		if ocupado:
+			continue
+		# No colocar a un bot en una isla de celdas libres sin salida hacia la puerta.
+		if meta.x >= 0 and not grid.get_id_path(celda, meta, false).is_empty():
+			b["spawn_distribuido"] = true
+			return candidato
+	# Último recurso: una celda libre cercana. Sigue evitando superponer bots.
+	for celda in candidatos:
+		var candidato: Vector2 = grid.get_point_position(celda)
+		var libre := true
+		for otro_id in bots_sim.keys():
+			if int(otro_id) == id:
+				continue
+			var otro: Dictionary = bots_sim[otro_id]
+			if int(otro.get("nivel", 1)) == int(b.get("nivel", 1)) and candidato.distance_to(otro.get("pos", candidato)) < 42.0:
+				libre = false
+				break
+		if libre:
+			b["spawn_distribuido"] = true
+			return candidato
+	b["spawn_distribuido"] = true
+	return pos
 
 
 func bot_carrera(id, b: Dictionary, delta):
@@ -4761,14 +5166,32 @@ func bot_carrera(id, b: Dictionary, delta):
 		return
 	var clave = bot_carrera_clave_mapa(nivel_bot, intento_bot)
 	var grid: AStarGrid2D = bots_mapas_nav.get(clave)
-	# Espera al mapa real del nivel; nunca atraviesa un mapa aún no generado.
 	if grid == null:
-		if nivel_bot == nivel_actual and not bots_mapas_cacheando.has(clave):
+		if nivel_bot == nivel_actual and intento_bot == mp_intento and not bots_mapas_cacheando.has(clave):
 			bot_carrera_cachear_mapa.call_deferred(nivel_bot, intento_bot)
-		b["pos"] = pos
-		bots_sim[id] = b
-		mp.pos[id] = pos
+		bot_carrera_virtual(int(id), b, nivel_bot, delta)
 		return
+	# Si ya iba avanzado "virtualmente", aparece en ese punto del camino real.
+	if float(b.get("t_virtual", 0.0)) > 0.5:
+		var f := clampf(float(b["t_virtual"]) / maxf(float(b.get("dur_virtual", 1.0)), 1.0), 0.0, 0.9)
+		var desde := bot_carrera_celda_libre_cercana(grid, bot_carrera_punto_spawn(int(id), nivel_bot, intento_bot), 8)
+		var hasta := bot_carrera_celda_libre_cercana(grid, puerta_pos + Vector2(-28.0, 0.0), 10)
+		if desde.x >= 0 and hasta.x >= 0:
+			var camino = grid.get_id_path(desde, hasta, false)
+			if not camino.is_empty():
+				pos = grid.get_point_position(camino[int(f * (camino.size() - 1))])
+				b["pos"] = pos
+				b["spawn_distribuido"] = true
+		b["t_virtual"] = 0.0
+	if not bool(b.get("spawn_distribuido", false)):
+		bot_carrera_distribuir_spawns_nivel(grid, nivel_bot, intento_bot)
+		b = bots_sim.get(id, b)
+		pos = b.get("pos", pos)
+		if not bool(b.get("spawn_distribuido", false)):
+			# No deja al bot inmóvil si el mapa tiene una única celda accesible.
+			b["spawn_distribuido"] = true
+			b["esperando_mapa"] = false
+			bots_sim[id] = b
 	var spawn_y = float(b.get("spawn_y", pos.y))
 	bot_carrera_actualizar_patron(int(id), b, delta, spawn_y)
 	b["ruta_t"] = float(b.get("ruta_t", 0.0)) - delta
@@ -4779,15 +5202,18 @@ func bot_carrera(id, b: Dictionary, delta):
 		var inicio = bot_carrera_id_celda(grid, pos)
 		var punto_entrada = puerta_pos + Vector2(-28.0, 0.0)
 		var indice_carril = posmod(absi(int(id)) - 1, 8)
-		var posiciones_x_easy = [650.0, 690.0, 730.0, 770.0, 810.0, 850.0, 890.0, 930.0]
-		var posiciones_x_medium = [620.0, 670.0, 720.0, 770.0, 820.0, 870.0, 920.0, 970.0]
-		var posiciones_x_hard = [610.0, 650.0, 690.0, 730.0, 770.0, 810.0, 850.0, 890.0]
-		var carril_x = posiciones_x_medium[indice_carril]
-		if bots_dificultad.to_lower() == "easy":
-			carril_x = posiciones_x_easy[indice_carril]
-		elif bots_dificultad.to_lower() == "hard":
-			carril_x = posiciones_x_hard[indice_carril]
-		var carril = bot_carrera_id_celda(grid, Vector2(carril_x, clampf(float(b.get("objetivo_y", spawn_y)), 72.0, 564.0)))
+		# El waypoint se calcula desde la posición ACTUAL, no desde coordenadas
+		# fijas. Así un bot que aparece más adelante nunca recibe una meta detrás.
+		# Cerca de la puerta se elimina el waypoint y se traza directo a la entrada.
+		var distancia_puerta_x = puerta_pos.x - pos.x
+		var carril_x = puerta_pos.x - 120.0
+		var usar_carril_intermedio = bots_dificultad == "easy" and distancia_puerta_x > 240.0
+		if usar_carril_intermedio:
+			carril_x = minf(puerta_pos.x - 160.0, pos.x + maxf(120.0, distancia_puerta_x * 0.48))
+		var altura_carril = clampf(float(b.get("objetivo_y", spawn_y)), 72.0, 564.0)
+		# Pequeña variación estable por bot: rutas distintas sin hacer zigzag hacia atrás.
+		altura_carril = clampf(altura_carril + float((indice_carril % 3) - 1) * 14.0, 72.0, 564.0)
+		var carril = bot_carrera_id_celda(grid, Vector2(carril_x, altura_carril))
 		var meta = bot_carrera_id_celda(grid, punto_entrada)
 		# Ajusta inicio, waypoint y puerta a celdas transitables cercanas.
 		var inicio_ok = false
@@ -4829,7 +5255,7 @@ func bot_carrera(id, b: Dictionary, delta):
 			# Primero intenta mantener la ruta individual por carril. Si el waypoint
 			# no conecta con la puerta, usa una ruta completa directa, nunca parcial.
 			var ids: Array[Vector2i] = []
-			if carril_ok and carril != inicio and pos.x < puerta_pos.x - 300.0:
+			if usar_carril_intermedio and carril_ok and carril != inicio and pos.x < puerta_pos.x - 240.0:
 				var tramo_a = grid.get_id_path(inicio, carril, false)
 				var tramo_b = grid.get_id_path(carril, meta, false)
 				if not tramo_a.is_empty() and not tramo_b.is_empty():
@@ -4846,29 +5272,45 @@ func bot_carrera(id, b: Dictionary, delta):
 		b["ruta_t"] = 2.5
 		b["atascado"] = 0.0
 	if ruta.is_empty():
-		# No retrocede: espera brevemente y vuelve a buscar un camino completo.
-		# El retroceso automático era el origen del vaivén frente a la puerta.
+		# Si A* no encuentra camino, usa el respaldo físico en vez de dejar al bot
+		# quieto indefinidamente. El respaldo no atraviesa cuerpos sólidos.
+		var destino_respaldo := puerta_pos + Vector2(-34.0, 0.0)
+		var velocidad_respaldo := maxf(1.0, float(velocidad_jugador) * 0.72)
+		var avance_respaldo := bot_carrera_mover_respaldo(int(id), b, pos, destino_respaldo, velocidad_respaldo, delta)
+		if avance_respaldo.distance_to(pos) > 0.05:
+			pos = avance_respaldo
+			b["atascado"] = 0.0
+		else:
+			b["atascado"] = float(b.get("atascado", 0.0)) + delta
 		b["ruta"] = []
-		b["ruta_t"] = 0.45
-		b["atascado"] = float(b.get("atascado", 0.0)) + delta
+		b["ruta_t"] = 0.18
 	else:
 		var objetivo: Vector2 = ruta[0]
 		while not ruta.is_empty() and pos.distance_to(objetivo) < 17.0:
 			ruta.pop_front()
 			if not ruta.is_empty(): objetivo = ruta[0]
 		if not ruta.is_empty():
-			var velocidad = float(velocidad_jugador)
-			if is_instance_valid(jugador) and jugador.get("velocidad") != null:
-				velocidad = float(jugador.get("velocidad"))
-			velocidad = maxf(1.0, velocidad)
-			var avance = pos.move_toward(objetivo, velocidad * delta)
-			if bot_carrera_trayecto_grid_libre(grid, pos, avance):
+			# Velocidad propia del nivel del bot (no la del nivel que ve el host).
+			var velocidad: float = velocidad_normal
+			if (nivel_bot >= nivel_lento_desde and nivel_bot <= nivel_lento_hasta) or (nivel_bot >= nivel_lento2_desde and nivel_bot <= nivel_lento2_hasta):
+				velocidad = velocidad_lenta
+			if bots_dificultad == "easy":
+				velocidad *= 0.75
+			elif bots_dificultad == "medium":
+				velocidad *= 0.9
+			# El movimiento combina seguimiento de ruta y separación entre bots.
+			# Si otro bot bloquea el paso, prueba desvíos pequeños sin atravesar paredes.
+			var avance := bot_carrera_candidato_separado(int(id), b, grid, pos, objetivo, velocidad, delta)
+			if avance.distance_to(pos) > 0.05:
 				pos = avance
 				b["atascado"] = 0.0
 			else:
-				# Mantiene la ruta durante un margen corto para no oscilar entre dos celdas.
-				# Si el bloqueo persiste, el siguiente ciclo buscará una alternativa.
+				# Si el avance A* no es físicamente posible, intenta un desvío seguro.
 				b["atascado"] = float(b.get("atascado", 0.0)) + delta
+				var avance_respaldo := bot_carrera_mover_respaldo(int(id), b, pos, puerta_pos + Vector2(-34.0, 0.0), velocidad, delta)
+				if avance_respaldo.distance_to(pos) > 0.05:
+					pos = avance_respaldo
+					b["atascado"] = 0.0
 				if float(b["atascado"]) >= 1.35:
 					ruta = []
 					b["ruta"] = []
@@ -4893,13 +5335,173 @@ func bot_carrera_trayecto_libre(origen: Vector2, destino: Vector2) -> bool:
 	return true
 
 
-# PVP: busca al rival más cercano, se mantiene a media distancia y dispara (más lento que una persona)
+# ---------- IA PVP ----------
+func bot_pvp_crear_grid() -> void:
+	bots_pvp_grid = AStarGrid2D.new()
+	bots_pvp_grid.region = Rect2i(0, 0, 36, 20)
+	bots_pvp_grid.cell_size = Vector2(32, 32)
+	bots_pvp_grid.offset = Vector2(16, 16)
+	bots_pvp_grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	bots_pvp_grid.update()
+	for y in range(20):
+		for x in range(36):
+			var c = Vector2i(x, y)
+			if not bot_pvp_libre(bots_pvp_grid.get_point_position(c)):
+				bots_pvp_grid.set_point_solid(c, true)
+
+
+func bot_pvp_libre(p: Vector2) -> bool:
+	if p.x < 30.0 or p.y < 30.0 or p.x > columnas * tamaño_bloque - 30.0 or p.y > filas * tamaño_bloque - 30.0:
+		return false
+	for r in pvp_obstaculos:
+		if r.grow(26.0).has_point(p):
+			return false
+	return true
+
+
+func bot_pvp_vision(a: Vector2, c: Vector2) -> bool:
+	var pasos = maxi(1, int(a.distance_to(c) / 10.0))
+	for i in range(pasos + 1):
+		var p = a.lerp(c, float(i) / pasos)
+		for r in pvp_obstaculos:
+			if r.grow(7.0).has_point(p):
+				return false
+	return true
+
+
+# Siguiente punto del camino que rodea los obstáculos
+func bot_pvp_siguiente(pos: Vector2, destino: Vector2) -> Vector2:
+	var a = bot_carrera_celda_libre_cercana(bots_pvp_grid, pos, 4)
+	var c = bot_carrera_celda_libre_cercana(bots_pvp_grid, destino, 6)
+	if a.x < 0 or c.x < 0:
+		return destino
+	var camino = bots_pvp_grid.get_id_path(a, c, true)
+	if camino.size() < 2:
+		return destino
+	var punto = bots_pvp_grid.get_point_position(camino[1])
+	if camino.size() > 2 and pos.distance_to(punto) < 20.0:
+		punto = bots_pvp_grid.get_point_position(camino[2])
+	return punto
+
+
+# Punto detrás del obstáculo más cercano, respecto al rival
+func bot_pvp_cobertura(pos: Vector2, rival: Vector2) -> Vector2:
+	var mejor = pos
+	var mejor_d = INF
+	for r in pvp_obstaculos:
+		var centro: Vector2 = r.get_center()
+		var p = centro + (centro - rival).normalized() * (maxf(r.size.x, r.size.y) * 0.5 + 40.0)
+		if bot_pvp_libre(p) and pos.distance_to(p) < mejor_d:
+			mejor = p
+			mejor_d = pos.distance_to(p)
+	return mejor
+
+
+# Dirección para apartarse de una bala que viene hacia el bot
+func bot_pvp_esquivar(id, pos: Vector2) -> Vector2:
+	for bala in pvp_balas:
+		if bala["tirador"] == id or pvp_es_equipo(bala["tirador"], id):
+			continue
+		var v: Vector2 = bala["vel"]
+		var rel: Vector2 = pos - bala["pos"]
+		var tiempo = rel.dot(v) / v.length_squared()
+		if tiempo > 0.0 and tiempo < 0.45:
+			var cerca: Vector2 = bala["pos"] + v * tiempo
+			if cerca.distance_to(pos) < 44.0:
+				var lado = v.normalized().orthogonal()
+				if lado.dot(pos - cerca) < 0.0:
+					lado = -lado
+				if not bot_pvp_libre(pos + lado * 40.0):
+					lado = -lado
+				return lado
+	return Vector2.ZERO
+
+
+func bot_pvp_mover(pos: Vector2, dir: Vector2, paso: float) -> Vector2:
+	if dir == Vector2.ZERO:
+		return pos
+	for ang in [0.0, 0.6, -0.6, 1.3, -1.3]:
+		var cand = pos + dir.normalized().rotated(ang) * paso
+		if bot_pvp_libre(cand):
+			return cand
+	return pos
+
+
+# Devuelve "rapido", "tranquilo", "pelear" o "huir" según la vida, el tiempo y los enemigos
+func bot_pvp_plan_rescate(id, b: Dictionary, pos: Vector2, aliado) -> String:
+	var pa = mp_pos_de(aliado)
+	# Distancia real rodeando obstáculos
+	var recorrido = pos.distance_to(pa)
+	var a = bot_carrera_celda_libre_cercana(bots_pvp_grid, pos, 4)
+	var c = bot_carrera_celda_libre_cercana(bots_pvp_grid, pa, 6)
+	if a.x >= 0 and c.x >= 0:
+		var camino = bots_pvp_grid.get_id_path(a, c, true)
+		recorrido = maxf(recorrido, (camino.size() - 1) * 34.0)
+	var necesito = maxf(recorrido - PVP_REANIMAR_DIST, 0.0) / velocidad_normal + PVP_REANIMAR_T
+	var margen = float(mp.caido[aliado]["t"]) - necesito
+	# Enemigos en pie que ven al caído o al bot
+	var peligro = 0
+	for otro in mp.nombres:
+		if pvp_es_equipo(otro, id) or not mp.vivo.get(otro, true) or mp.caido.has(otro):
+			continue
+		var pe = mp_pos_de(otro)
+		if pe.x < -900:
+			continue
+		if (pe.distance_to(pa) < 330.0 and bot_pvp_vision(pe, pa)) or (pe.distance_to(pos) < 250.0 and bot_pvp_vision(pe, pos)):
+			peligro += 1
+	var poca_vida = int(b["hp"]) <= 30
+	if poca_vida and peligro > 0:
+		return "huir"
+	if margen < 0.0:
+		return "huir" if poca_vida else "pelear"
+	if peligro == 0:
+		return "tranquilo" if margen > 4.0 else "rapido"
+	# Con enemigos y tiempo de sobra, primero pelea; si ya iba o queda poco, va
+	if margen > 3.0 and b.get("ayudando", 0) != aliado:
+		return "pelear"
+	return "rapido"
+
+
+# Tumbado: va hacia un compañero en pie; si no queda ninguno, se esconde
+func bot_pvp_arrastrarse(id, b: Dictionary, delta) -> void:
+	if bots_pvp_grid == null:
+		bot_pvp_crear_grid()
+	var pos: Vector2 = b["pos"]
+	var destino = pos
+	var cerca_aliado = INF
+	var rival = Vector2.ZERO
+	var cerca_rival = INF
+	for otro in mp.nombres:
+		if otro == id or not mp.vivo.get(otro, true) or mp.caido.has(otro):
+			continue
+		var pp = mp_pos_de(otro)
+		if pp.x < -900:
+			continue
+		var d = pos.distance_to(pp)
+		if pvp_es_equipo(otro, id):
+			if d < cerca_aliado:
+				cerca_aliado = d
+				destino = pp
+		elif d < cerca_rival:
+			cerca_rival = d
+			rival = pp
+	if cerca_aliado == INF and cerca_rival < INF:
+		destino = bot_pvp_cobertura(pos, rival)
+	# Se detiene al llegar (a distancia de reanimación o ya a cubierto)
+	var margen = 60.0 if cerca_aliado < INF else 12.0
+	if pos.distance_to(destino) > margen:
+		var dir = bot_pvp_siguiente(pos, destino) - pos
+		pos = bot_pvp_mover(pos, dir, velocidad_normal * 0.3 * delta)
+		b["mira"] = dir.angle()
+	b["pos"] = pos
+	mp.pos[id] = pos
+
+
 func bot_pvp(id, b: Dictionary, delta):
 	if mp.caido.has(id):
-		mp.pos[id] = b["pos"]  # derribado: quieto hasta que lo reanimen o muera
+		bot_pvp_arrastrarse(id, b, delta)
 		return
-	var vivo = mp.vivo.get(id, true)
-	if not vivo:
+	if not mp.vivo.get(id, true):
 		if not b["muerto"]:
 			b["muerto"] = true
 			b["rev"] = float(PVP_RESPAWN)
@@ -4911,31 +5513,36 @@ func bot_pvp(id, b: Dictionary, delta):
 			b["pos"] = pvp_punto(id)
 			b["hp"] = PVP_HP
 			b["inv"] = 2.0
+			mp.pos[id] = b["pos"]
 			pvp_revivir_bot.rpc(id)
 		return
+	if bots_pvp_grid == null:
+		bot_pvp_crear_grid()
 	b["inv"] = maxf(float(b["inv"]) - delta, 0.0)
+	b["cd"] -= delta
+
+	# Perfil según dificultad: velocidad, reacción, cadencia y error de puntería
+	var vel_max = 250.0
+	var reaccion = 0.28
+	var cadencia = 0.5
+	var error = 0.07
+	if bots_dificultad == "easy":
+		vel_max = 190.0
+		reaccion = 0.55
+		cadencia = 0.8
+		error = 0.18
+	elif bots_dificultad == "hard":
+		vel_max = 290.0
+		reaccion = 0.12
+		cadencia = 0.42
+		error = 0.03
+
 	var pos: Vector2 = b["pos"]
-	# Si un compañero está derribado, va y lo reanima
-	for otro in mp.caido:
-		if otro != id and pvp_es_equipo(otro, id):
-			var pc = mp_pos_de(otro)
-			if pc.x < -900:
-				continue
-			var dc = pos.distance_to(pc)
-			if dc > 60.0:
-				b["rean"] = 0.0
-				pos += (pc - pos).normalized() * 170.0 * delta
-				b["pos"] = pos
-				mp.pos[id] = pos
-				b["mira"] = (pc - pos).angle()
-			else:
-				b["rean"] = float(b.get("rean", 0.0)) + delta
-				if float(b["rean"]) >= PVP_REANIMAR_T + 0.3:
-					b["rean"] = 0.0
-					pvp_reanimar.rpc(otro)
-			return
-	var objetivo = Vector2.ZERO
-	var mejor = 1e9
+	var rival_id = 0
+	var rival = Vector2.ZERO
+	var dist = INF
+	var veo = false
+	var nota_mejor = INF
 	for otro in mp.nombres:
 		if otro == id or pvp_es_equipo(otro, id) or not mp.vivo.get(otro, true) or mp.caido.has(otro):
 			continue
@@ -4943,51 +5550,106 @@ func bot_pvp(id, b: Dictionary, delta):
 		if pp.x < -900:
 			continue
 		var d = pos.distance_to(pp)
-		if d < mejor:
-			mejor = d
-			objetivo = pp
-	if mejor > 1e8:
-		mp.pos[id] = pos
-		return
-	var hacia = (objetivo - pos).normalized()
-	var vel = Vector2.ZERO
-	if mejor > 380.0:
-		vel = hacia
-	elif mejor < 230.0:
-		vel = -hacia
-	b["t_lado"] -= delta
-	if b["t_lado"] <= 0.0:
-		b["t_lado"] = randf_range(1.0, 2.2)
-		b["lado"] = -float(b["lado"])
-	vel += hacia.rotated(PI / 2.0) * float(b["lado"]) * 0.7
-	var nueva = pos + vel.normalized() * 170.0 * delta
-	nueva.x = clampf(nueva.x, 30.0, columnas * tamaño_bloque - 30.0)
-	nueva.y = clampf(nueva.y, 30.0, filas * tamaño_bloque - 30.0)
-	# Si choca con un obstáculo prueba a deslizarse por un solo eje; si tampoco puede, cambia de lado
-	var intentos_mov = [nueva, Vector2(nueva.x, pos.y), Vector2(pos.x, nueva.y)]
-	var movido = false
-	for cand in intentos_mov:
-		var libre = true
-		for r in pvp_obstaculos:
-			if r.grow(26.0).has_point(cand):
-				libre = false
-		if libre:
-			pos = cand
-			movido = true
+		var ve = bot_pvp_vision(pos, pp)
+		# Prefiere rivales visibles, cercanos y con poca vida
+		var nota = d + float(mp.hp.get(otro, PVP_HP)) * 2.0 - (200.0 if ve else 0.0)
+		if nota < nota_mejor:
+			nota_mejor = nota
+			rival_id = otro
+			rival = pp
+			dist = d
+			veo = ve
+
+	# Decide si rescatar a un compañero, seguir peleando o huir
+	var aliado = 0
+	var huir = false
+	var prisa = false
+	for otro in mp.caido:
+		if otro == id or not pvp_es_equipo(otro, id) or mp_pos_de(otro).x < -900:
+			continue
+		var plan = bot_pvp_plan_rescate(id, b, pos, otro)
+		if plan == "huir":
+			huir = true
+		elif plan != "pelear":
+			aliado = otro
+			prisa = plan == "rapido"
 			break
-	if not movido:
-		b["t_lado"] = 0.0
+	b["ayudando"] = aliado
+
+	var dir = bot_pvp_esquivar(id, pos) if bots_dificultad != "easy" else Vector2.ZERO
+	if aliado != 0:
+		var pc = mp_pos_de(aliado)
+		if pos.distance_to(pc) > PVP_REANIMAR_DIST:
+			b["rean"] = 0.0
+			if dir == Vector2.ZERO:
+				dir = bot_pvp_siguiente(pos, pc) - pos
+		else:
+			dir = Vector2.ZERO
+			b["rean"] = float(b.get("rean", 0.0)) + delta
+			if float(b["rean"]) >= PVP_REANIMAR_T:
+				b["rean"] = 0.0
+				pvp_reanimar.rpc(aliado)
+	elif rival_id != 0 and dir == Vector2.ZERO:
+		b["t_lado"] -= delta
+		if b["t_lado"] <= 0.0:
+			b["t_lado"] = randf_range(0.6, 1.5)
+			b["lado"] = -float(b["lado"])
+		var hacia = (rival - pos).normalized()
+		if huir or (int(b["hp"]) <= 30 and bots_dificultad != "easy" and dist > 150.0):
+			var refugio = bot_pvp_cobertura(pos, rival)
+			if pos.distance_to(refugio) > 20.0:
+				dir = bot_pvp_siguiente(pos, refugio) - pos
+		elif not veo or dist > 380.0:
+			dir = bot_pvp_siguiente(pos, rival) - pos
+		else:
+			dir = hacia.orthogonal() * float(b["lado"])
+			if dist < 220.0:
+				dir -= hacia * 1.2
+			if not bot_pvp_libre(pos + dir.normalized() * 30.0):
+				b["lado"] = -float(b["lado"])
+
+	if aliado != 0:
+		if prisa:
+			vel_max = velocidad_normal
+	else:
+		b["rean"] = 0.0
+	pos = bot_pvp_mover(pos, dir, vel_max * delta)
 	b["pos"] = pos
 	mp.pos[id] = pos
-	b["mira"] = hacia.angle()
-	b["cd"] -= delta
-	if b["cd"] <= 0.0 and mejor < 650.0:
-		b["cd"] = randf_range(0.7, 1.0)
-		var dir = (objetivo - pos).normalized().rotated(randf_range(-0.12, 0.12))
+	var rematado = pvp_tumbado_cerca(id, pos)
+	if rematado != 0 and aliado == 0 and not huir and (not veo or dist > 160.0):
+		b["mira"] = (mp_pos_de(rematado) - pos).angle()
+		if b["cd"] <= 0.0:
+			b["cd"] = PVP_CADENCIA * 1.4
+			pvp_rematar.rpc(id, rematado, PVP_CAIDO_T)
+		return
+	if rival_id == 0:
+		return
+
+	# Velocidad estimada del rival, para adelantar el disparo
+	var vel_rival = Vector2.ZERO
+	if b.get("rival_id", 0) == rival_id and delta > 0.0:
+		var nueva = (rival - b.get("rival_pos", rival)) / delta
+		if nueva.length() < 500.0:
+			vel_rival = b.get("rival_vel", Vector2.ZERO).lerp(nueva, 0.15)
+	b["rival_id"] = rival_id
+	b["rival_pos"] = rival
+	b["rival_vel"] = vel_rival
+
+	var punteria = rival
+	if bots_dificultad != "easy":
+		punteria = rival + vel_rival * (pos.distance_to(rival) / PVP_VEL_BALA)
+		if not bot_pvp_vision(pos, punteria):
+			punteria = rival
+	b["mira"] = (punteria - pos).angle()
+	b["viendo"] = float(b.get("viendo", 0.0)) + delta if bot_pvp_vision(pos, rival) else 0.0
+	if float(b["viendo"]) >= reaccion and b["cd"] <= 0.0 and pos.distance_to(rival) < PVP_ALCANCE - 40.0:
+		b["cd"] = cadencia * randf_range(1.0, 1.2)
+		var tiro = (punteria - pos).normalized().rotated(randf_range(-error, error))
 		bot_serial += 1
-		var origen = pos + dir * 32.0
-		pvp_crear_bala(id, bot_serial, origen, dir)
-		pvp_disparo_bot.rpc(id, bot_serial, origen, dir)
+		var origen = pos + tiro * 32.0
+		pvp_crear_bala(id, bot_serial, origen, tiro)
+		pvp_disparo_bot.rpc(id, bot_serial, origen, tiro)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -5344,7 +6006,7 @@ func mp_actualizar_fantasmas(delta):
 		var g = mp_fantasma(id)
 		mp_poner_accesorio(g, id)
 		# Solo se ve el fantasma si está en tu mismo nivel e intento (el mapa es el mismo). Espectando: solo el que sigues.
-		var visible_ = mp.progreso.get(id, 1) == nivel_actual and int(mp.intentos.get(id, 0)) == mp_intento and mp.pos.has(id) and mp_pos_llegada(id) < 0 and (not mp.espectando or id == mp_seguir)
+		var visible_ = mp.progreso.get(id, 1) == nivel_actual and int(mp.intentos.get(id, 0)) == mp_intento and mp.pos.has(id) and mp.pos[id].y > -900.0 and mp_pos_llegada(id) < 0 and (not mp.espectando or id == mp_seguir)
 		g.visible = visible_
 		if visible_:
 			var objetivo: Vector2 = mp.pos[id]
@@ -8606,30 +9268,6 @@ func _on_comando(texto: String):
 	# "bots" llena todos los huecos libres de la sala con bots (para sacar uno: botón Expulsar)
 	var bruto = texto.strip_edges().to_lower()
 	var comando_bots = bruto.replace(" ", "").replace("_", "").replace("-", "")
-	var dificultad_solicitada = ""
-	if comando_bots in ["botse", "botseasy", "botsfacil", "botsfácil"]:
-		dificultad_solicitada = "easy"
-	elif comando_bots in ["botsm", "botsmedium", "botsmed", "botsmedio", "botsnormal"]:
-		dificultad_solicitada = "medium"
-	elif comando_bots in ["botsh", "botshard", "botsdificil", "botsdifícil"]:
-		dificultad_solicitada = "hard"
-	if dificultad_solicitada != "":
-		if not mp.get("activo", false) or not mp.get("dentro", false) or not mp.get("host", false):
-			consola_aviso.modulate = Color(1, 0.3, 0.3)
-			consola_aviso.text = t("bot_no_ahora")
-			return
-		bots_dificultad = dificultad_solicitada
-		for id_bot in bots_sim.keys():
-			var estado_bot: Dictionary = bots_sim[id_bot]
-			estado_bot["cambio"] = 0.0
-			estado_bot["ruta"] = []
-			estado_bot["ruta_t"] = 0.0
-			estado_bot["atascado"] = 0.0
-			bots_sim[id_bot] = estado_bot
-		cerrar_consola()
-		var etiqueta = "EASY" if bots_dificultad == "easy" else ("MEDIUM" if bots_dificultad == "medium" else "HARD")
-		mostrar_mensaje("BOTS: " + etiqueta, Color(0.4, 0.8, 1), 440)
-		return
 	if bruto == "bots":
 		if not mp.get("activo", false) or not mp.get("dentro", false):
 			consola_aviso.modulate = Color(1, 0.3, 0.3)
@@ -8639,6 +9277,13 @@ func _on_comando(texto: String):
 			mp_bot_resultado(mp_llenar_bots())
 		else:
 			mp_pedir_bot.rpc_id(1)
+		return
+	if comando_bots in ["boteasy", "botmedium", "bothard"]:
+		if mp.get("activo", false) and not mp.host:
+			consola_aviso.text = "Solo el host cambia la dificultad"
+			return
+		bots_dificultad = comando_bots.trim_prefix("bot")
+		mp_bot_resultado("BOTS: " + bots_dificultad.to_upper())
 		return
 	# "NOMBRE comando": permite dirigir comandos a jugadores reales y bots.
 	# Los bots no tienen peer de red: el host modifica su simulación directamente.
