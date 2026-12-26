@@ -1549,7 +1549,7 @@ func mostrar_pantalla_principal():
 	animar_puerta_menu(puerta_deco)
 
 	crear_etiqueta_menu("THE BLUE DOOR", 72, Color(0, 0.6, 1))
-	crear_etiqueta_menu("BETA 5.1.3", 24, Color(0.6, 0.6, 0.6))
+	crear_etiqueta_menu("BETA 5.1.4", 24, Color(0.6, 0.6, 0.6))
 
 	var fila = HBoxContainer.new()
 	fila.alignment = BoxContainer.ALIGNMENT_CENTER
