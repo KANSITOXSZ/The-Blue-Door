@@ -153,12 +153,17 @@ jobs:
   # ==========================================================
   # PUBLICAR UNA VERSIÓN (Release) CON LOS DOS ARCHIVOS
   # ==========================================================
+ 
   publicar:
     name: Publicar versión
     needs: [export-android, export-windows]
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # necesario para crear el Release
+      contents: write
+
+    env:
+      VERSION: "5.1.3"
+      BUILD: "27"
 
     steps:
       - name: Descargar los archivos generados
@@ -166,17 +171,33 @@ jobs:
         with:
           path: artefactos
 
-      - name: Crear el Release
+      - name: Preparar ZIP de Windows
+        run: |
+          cd artefactos
+          zip -r Juego_Windows.zip Juego_Windows/
+
+      - name: Crear Release Beta
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd artefactos
-          (cd Juego_Windows && zip -r ../Juego_Windows.zip .)
-          gh release create "alpha-${{ github.run_number }}" \
-            Juego_Android_APK/juego.apk \
-            Juego_Windows.zip \
+          TAG="beta-${VERSION}-build-${BUILD}"
+
+          gh release create "$TAG" \
+            artefactos/Juego_Android_APK/juego.apk \
+            artefactos/Juego_Windows.zip \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
-            --title "The Blue Door - Alpha ${{ github.run_number }}" \
-            --notes "Descarga **juego.apk** para Android o **Juego_Windows.zip** para PC (descomprímelo y abre el .exe)." \
+            --title "The Blue Door - Beta ${VERSION} (Build ${BUILD})" \
+            --notes "## The Blue Door - Beta ${VERSION}
+
+          Build: ${BUILD}
+
+          ### Descargas
+          - Android: juego.apk
+          - Windows: Juego_Windows.zip
+
+          Los Sources están disponibles automáticamente en GitHub.
+
+          ### Información
+          Versión Beta ${VERSION}." \
             --prerelease
